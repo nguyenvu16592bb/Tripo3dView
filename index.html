@@ -1,0 +1,338 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TRIPO 3D AI RIG & ANIMATION STUDIO PRO</title>
+<link rel="stylesheet" href="css/studio.css">
+<style>
+#srMarkerTable,#rmMapTable,#agMapTable{border-collapse:collapse;font-size:10.5px;width:100%}
+#srMarkerTable td,#rmMapTable td,#agMapTable td{padding:1px 2px;color:var(--mu);white-space:nowrap}
+#agSteps{list-style:none;margin:4px 0;padding:0;font-size:11px;color:var(--mu)}
+#agSteps li{padding:1px 0}#agSteps li.ag-ok{color:var(--ok)}#agSteps li.ag-run{color:#fff}#agSteps li.ag-fail{color:var(--er)}
+#agSteps small{color:var(--mu)}
+#srMarkerTable input{width:58px;padding:2px 3px}
+#rmMapTable select,#agMapTable select{width:100%;max-width:150px;padding:2px}
+#srMarkerWrap,#rmMapWrap,#agMapWrap{max-height:230px;overflow:auto}
+#geCanvas{width:100%;height:150px;display:block;background:#0b0f16;border-radius:5px;cursor:crosshair;touch-action:none}
+.warn{color:var(--wa)}
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "./vendor/three/build/three.module.js",
+  "three/addons/": "./vendor/three/jsm/"
+} }
+</script>
+</head>
+<body>
+<header id="top">
+  <div class="brand"><b>TRIPO 3D</b> RIG &amp; ANIM STUDIO <i>PRO</i></div>
+  <nav id="tabs">
+    <button data-sec="sec-sync">Đồng bộ 4 nguồn<small>Mixamo chuẩn 🔒</small></button>
+    <button data-sec="sec-lab">3D Lab Test<small>15 bài · sửa lỗi</small></button>
+    <button data-sec="sec-states">Thư viện Animation<small id="stTabCount">36+ clip procedural</small></button>
+    <button data-sec="sec-ai">AI Gen<small>Meshy / Hunyuan3D</small></button>
+    <button data-sec="sec-retopo">Auto-Retopology &amp; UV</button>
+    <button data-sec="sec-rig" class="on">Skeleton Rigging</button>
+    <button data-sec="sec-smartrig">Smart Rig<small>marker kiểu Auto-Rig Pro</small></button>
+    <button data-sec="sec-remap">Remap Mixamo<small>map xương + retarget</small></button>
+    <button data-sec="sec-autogen">Auto Gen Mocap<small>một chạm: rig→map→QA→export</small></button>
+    <button data-sec="sec-graph">Graph Editor<small>đường cong keyframe</small></button>
+    <button data-sec="sec-weight">Weight Painting</button>
+    <button data-sec="sec-lib">Mixamo &amp; V2Fun Animation</button>
+    <button data-sec="sec-mocap">Motion Capture &amp; AI Retargeting</button>
+    <button data-sec="sec-io">Import/Export<small>GLB, FBX, OBJ, USDZ, BVH</small></button>
+  </nav>
+  <div class="topright">
+    <button id="bUndo" title="Ctrl+Z">↶</button><button id="bRedo" title="Ctrl+Y">↷</button>
+    <button id="bSave" title="Ctrl+S">Lưu dự án</button>
+    <button id="bProjects">Dự án</button>
+    <span id="beStatus" class="pill off" title="Backend / Blender">Backend: ?</span>
+    <label class="dbg"><input type="checkbox" id="debugMode"> Debug</label>
+  </div>
+</header>
+
+<main id="app">
+<!-- ============ LEFT ============ -->
+<aside id="left" class="col">
+  <section id="sec-lab" class="panel open">
+    <h3>3D Lab Test — 15 bài (kiểm tra &amp; sửa)</h3>
+    <div class="row"><label>Ngân sách</label><select id="labBudget"><option value="mobile">Mobile 15k tam giác</option><option value="pc" selected>PC 50k</option><option value="cine">Cinematic 150k</option></select><button id="labRun" class="primary">Chạy 15 bài</button></div>
+    <div class="row"><button id="labFixSafe">Sửa tất cả (an toàn)</button><button id="labReport">Báo cáo HTML</button></div>
+    <ul id="labList" class="lab"></ul>
+    <div class="note">Bài 15 Animation học theo 3DLabTools Animation Tool, test clip thật trong thư viện và chấm điểm 0–100/clip (chạy local, không gọi 3dlabtools.com).</div>
+    <div class="row"><button id="beAnimQa">Test animation (Blender Python)</button><button id="beAnimFix">Sửa animation (Blender Python)</button></div>
+    <div class="note">2 nút Blender chạy trên file FBX/GLB đang tick trong workspace (panel Import/Export). Chưa có Blender thì báo rõ "chưa cấu hình", không kết quả giả.</div>
+    <div class="row"><label>IK</label><select id="ikLimb"><option value="lArm">Tay trái</option><option value="rArm">Tay phải</option><option value="lLeg">Chân trái</option><option value="rLeg">Chân phải</option></select><button id="ikOn">Bật IK</button><button id="ikOff">FK</button></div>
+  </section>
+  <section id="sec-sync" class="panel open">
+    <h3>Đồng bộ Tripo · Meshy · Hunyuan → Mixamo (1 file)</h3>
+    <div class="syncRow ref"><div class="row"><b>Mixamo chuẩn</b><span id="refLock" class="pill">—</span><label class="filebtn">Chọn<input type="file" id="syncRef" accept=".fbx,.glb,.gltf"></label><button id="refToggle">Mở khoá</button></div><div class="note" id="refInfo">Chưa đặt file chuẩn</div></div>
+    <div class="syncRow"><div class="row"><b>Tripo.ai</b><label class="filebtn">Chọn<input type="file" data-slot="tripo" accept=".fbx,.glb,.gltf,.obj"></label><button data-clear="tripo">×</button></div><div class="note" id="slot_tripo">—</div></div>
+    <div class="syncRow"><div class="row"><b>Meshy.ai</b><label class="filebtn">Chọn<input type="file" data-slot="meshy" accept=".fbx,.glb,.gltf,.obj"></label><button data-clear="meshy">×</button></div><div class="note" id="slot_meshy">—</div></div>
+    <div class="syncRow"><div class="row"><b>Hunyuan3D</b><label class="filebtn">Chọn<input type="file" data-slot="hunyuan" accept=".fbx,.glb,.gltf,.obj"></label><button data-clear="hunyuan">×</button></div><div class="note" id="slot_hunyuan">—</div></div>
+    <div class="row checks"><label><input type="checkbox" id="syncMesh" checked> Gộp mesh (biến thể)</label><label><input type="checkbox" id="syncAnim" checked> Gộp animation</label><label><input type="checkbox" id="syncFit" checked> Khớp tỉ lệ khung chuẩn</label></div>
+    <div class="row"><label>Mesh chưa rig</label><select id="syncBody"><option value="auto">Tự nhận dáng</option><option value="adult">Người lớn</option><option value="chibi">Chibi</option></select></div>
+    <div class="row"><button id="syncRun" class="primary">Đồng bộ → 1 file</button><button id="syncVerify">Kiểm tra khoá</button><button id="syncSamples">Nạp mẫu kiểm thử</button></div>
+    <div id="syncVariants" class="row checks"></div>
+    <div class="row"><button id="syncFbx">Xuất FBX (1 file)</button><button id="syncGlb">Xuất GLB (1 file)</button></div>
+  </section>
+  <section id="sec-ai" class="panel">
+    <h3>AI Generation</h3>
+    <div class="seg" id="aiProv"><button data-p="meshy" class="on">Meshy 3D</button><button data-p="hunyuan">Hunyuan3D</button></div>
+    <div class="note">Tripo: không dùng API key — tải FBX/GLB từ tripo3d.ai rồi nạp vào ô <b>Tripo.ai</b> ở panel Đồng bộ.</div>
+    <div id="aiState" class="note warn">Chưa kiểm tra kết nối.</div>
+    <textarea id="aiPrompt" rows="2" placeholder="Prompt: chibi kiếm khách mặc áo xanh, T-pose..."></textarea>
+    <div class="row"><label>Ảnh tham chiếu <input type="file" id="aiImage" accept="image/*"></label></div>
+    <div class="row"><label><input type="checkbox" id="aiAutoMesh" checked> Auto-mesh</label>
+      <label>Texture <select id="aiTexRes"><option>1024</option><option selected>2048</option><option>4096</option></select></label></div>
+    <div class="seg small" id="aiStyle"><button data-s="stylized" class="on">Stylized</button><button data-s="realistic">Realistic</button></div>
+    <button id="aiGen" class="primary">Tạo model</button>
+  </section>
+
+  <section id="sec-retopo" class="panel">
+    <h3>Auto-Retopology &amp; UV</h3>
+    <div class="row"><label>Target poly</label><input type="range" id="rtTarget" min="5" max="100" value="50"><output id="rtTargetO">50%</output></div>
+    <div class="row"><label>Merge dist.</label><input type="range" id="rtMerge" min="0" max="20" value="2"><output id="rtMergeO">0.002</output></div>
+    <div class="row"><button id="rtWeld">Weld đỉnh trùng</button><button id="rtDecimate">Giảm poly (Simplify)</button></div>
+    <div class="row"><label>UV</label><select id="uvMode"><option value="box">Box</option><option value="planar">Planar Z</option><option value="cyl">Cylinder</option><option value="sphere">Sphere</option></select><button id="uvApply">Chiếu UV</button></div>
+    <div class="row checks"><label><input type="checkbox" id="bkAO"> Bake AO (Blender)</label><label><input type="checkbox" id="bkNormal"> Normal map (Blender)</label></div>
+    <button id="rtBlender">Retopo/Decimate bằng Blender…</button>
+    <div id="rtInfo" class="note"></div>
+  </section>
+
+  <section id="sec-rig" class="panel open">
+    <h3>Skeletal Rigging &amp; Weighting</h3>
+    <div class="seg small" id="rigPreset"><button data-r="mixamo" class="on">Mixamo Humanoid</button><button data-r="v2fun">V2Fun Mocap</button><button data-r="hunyuan">Hunyuan3D</button><button data-r="tripo">Tripo3D Rig</button></div>
+    <div class="row"><label>Tỉ lệ</label><select id="rigBody"><option value="auto">Tự nhận dáng</option><option value="adult">Người lớn</option><option value="chibi">Chibi (đầu to)</option></select>
+      <button id="rigAuto" class="primary">Auto-Rig (heuristic)</button></div>
+    <div class="row"><button id="rigRename">Đổi tên xương theo preset</button><button id="rigValidate">Kiểm tra xương</button></div>
+    <div class="legend"><i class="c-l"></i>Trái <i class="c-r"></i>Phải <i class="c-s"></i>Cột sống <i class="c-h"></i>Tay <i class="c-g"></i>Chân <i class="c-e"></i>Lỗi</div>
+    <input id="boneFilter" placeholder="Lọc xương...">
+    <ul id="boneTree" class="tree"></ul>
+  </section>
+
+  <section id="sec-weight" class="panel">
+    <h3>Weight Painting</h3>
+    <div class="row"><label><input type="checkbox" id="wpOn"> Bật cọ (click/kéo lên mesh)</label></div>
+    <div class="row"><label>Bán kính</label><input type="range" id="wpRadius" min="1" max="40" value="8"><output id="wpRadiusO"></output></div>
+    <div class="row"><label>Lực</label><input type="range" id="wpStrength" min="1" max="100" value="30"><output id="wpStrengthO"></output></div>
+    <div class="seg small" id="wpMode"><button data-m="add" class="on">Thêm</button><button data-m="sub">Bớt</button><button data-m="smooth">Làm mượt</button></div>
+    <div class="row"><button id="wpMirror">Mirror Weights</button><button id="wpNormalize">Normalize All</button><button id="wpSmooth">Làm mượt (topo)</button></div>
+    <div class="row"><label>Giới hạn ảnh hưởng</label><select id="wpLimit"><option>1</option><option>2</option><option>3</option><option selected>4</option></select><button id="wpLimitBtn">Áp dụng</button></div>
+  </section>
+  <section id="sec-smartrig" class="panel open">
+    <h3>Smart Rig (kiểu Auto-Rig Pro)</h3>
+    <div class="note">Quy trình: gợi ý marker từ hình học mesh → kéo/sửa marker → Tạo Rig. Thuật toán tự viết local, không API key.</div>
+    <div class="row"><button id="srSuggest" class="primary">Tự gợi ý marker</button>
+      <label><input type="checkbox" id="srShowMarkers" checked> Hiện marker</label>
+      <label><input type="checkbox" id="srMirror" checked> Đối xứng L/R</label></div>
+    <div class="row"><label>Mặt kéo</label><button id="srViewFront" class="on">Mặt trước</button><button id="srViewSide">Mặt bên</button></div>
+    <div id="srInfo" class="note">Nạp mesh chưa rig rồi bấm "Tự gợi ý marker".</div>
+    <div id="srMarkerWrap"><table id="srMarkerTable"></table></div>
+    <div class="row checks"><label><input type="checkbox" id="srFingers" checked> Fingers (5×3)</label>
+      <label><input type="checkbox" id="srTwist"> Twist bones</label></div>
+    <div class="row"><label>Spine count</label><select id="srSpine"><option>2</option><option selected>3</option><option>4</option></select>
+      <label>Voxel precision</label><select id="srVoxel"><option value="low">Thấp</option><option value="med" selected>Trung bình</option><option value="high">Cao</option></select></div>
+    <div class="note">Voxel precision ở đây là gần đúng: độ mịn voxel-average + làm mượt weight (không phải heat-map voxel thật).</div>
+    <div class="row"><button id="srCreate" class="primary">Tạo Rig</button><button id="srPose">Thử pose nhanh</button></div>
+  </section>
+</aside>
+
+<!-- ============ CENTER ============ -->
+<section id="center">
+  <div id="viewWrap">
+    <div id="stats">Chưa có model</div>
+    <div id="viewTools">
+      <button data-t="select" class="on" title="Chọn (Q)">⌖</button>
+      <button data-t="translate" title="Di chuyển (W)">✥</button>
+      <button data-t="rotate" title="Xoay (E)">⟳</button>
+      <button data-t="scale" title="Tỉ lệ (R)">⤢</button>
+      <hr>
+      <button data-v="front" title="Trước">F</button><button data-v="side" title="Bên">S</button><button data-v="top" title="Trên">T</button><button data-v="focus" title="Focus (F)">◎</button>
+    </div>
+    <div id="dispModes">
+      <select id="dispMode">
+        <option value="solid">1 Solid</option><option value="wire">2 Wireframe</option><option value="xray">3 X-Ray</option>
+        <option value="skeleton">4 Skeleton</option><option value="weight">5 Weight heatmap</option><option value="normal">6 Normal</option><option value="uv">7 UV checker</option><option value="region">8 Vùng trọng số</option>
+      </select>
+      <label><input type="checkbox" id="showBones" checked> Xương</label>
+      <label><input type="checkbox" id="showGrid" checked> Lưới</label>
+    </div>
+    <canvas id="view"></canvas>
+    <div id="dropHint">Kéo thả GLB / GLTF / FBX / OBJ / BVH / DAE / STL / PLY vào đây</div>
+
+    <div id="propPanel" class="float mini">
+      <h4>Weapons &amp; Prop Import</h4>
+      <div class="row"><input type="file" id="propFile" accept=".glb,.gltf,.fbx,.obj"><button id="propRemove">Gỡ</button></div>
+      <div class="row"><label>Socket</label><select id="propSocket"></select></div>
+      <div class="row tri"><label>Offset</label><input type="number" step="0.01" id="pOx" value="0"><input type="number" step="0.01" id="pOy" value="0"><input type="number" step="0.01" id="pOz" value="0"></div>
+      <div class="row tri"><label>Xoay°</label><input type="number" step="5" id="pRx" value="0"><input type="number" step="5" id="pRy" value="0"><input type="number" step="5" id="pRz" value="0"></div>
+      <div class="row"><label>Scale</label><input type="number" step="0.05" id="pS" value="1"><button id="propGizmo">Gizmo</button></div>
+      <canvas id="propPreview" width="220" height="110"></canvas>
+      <div id="propInfo" class="note"></div>
+    </div>
+  </div>
+
+  <!-- Timeline -->
+  <div id="timeline">
+    <div class="tlbar">
+      <b>Timeline &amp; Animation Sequence Editor</b>
+      <button id="tlStart">⏮</button><button id="tlPrev">◀|</button><button id="tlPlay">▶</button><button id="tlNext">|▶</button><button id="tlEnd">⏭</button>
+      <label><input type="checkbox" id="tlLoop" checked> Loop</label>
+      <label>FPS <select id="tlFps"><option>24</option><option selected>30</option><option>60</option></select></label>
+      <label>Nội suy <select id="tlInterp"><option value="smooth">Smooth</option><option value="linear" selected>Linear</option><option value="step">Step</option></select></label>
+      <label>Tốc độ <input type="number" id="tlSpeed" value="1" step="0.1" min="0.1" max="4"></label>
+      <span id="tlTime">0 / 0</span>
+      <span class="sp"></span>
+      <button id="kAdd" title="K">+ Key</button><button id="kDel" title="Del">− Key</button>
+      <button id="cTrim">Cắt [in,out]</button><button id="cReverse">Đảo</button><button id="cBakeSpeed">Bake tốc độ</button>
+      <button id="cAnalyze">Kiểm tra anim</button>
+      <button id="seqPlay">▶ Chuỗi clip</button>
+    </div>
+    <div id="seqBar" title="Multi-clip sequencer: kéo clip từ thư viện vào đây"></div>
+    <canvas id="tlCanvas"></canvas>
+  </div>
+</section>
+
+<!-- ============ RIGHT ============ -->
+<aside id="right" class="col">
+  <section id="sec-autogen" class="panel open">
+    <h3>Auto Gen Mocap (một chạm)</h3>
+    <div class="note">Luồng: Character → Rig (chưa rig thì Smart Rig tự gợi ý marker + tạo) → Source → Freeze/chuẩn hoá → Build Bones List/Map → Retarget + Tweaks → QA đo điểm + sửa → Export FBX 7300 + GLB. Học quy trình remap mocap kiểu Auto-Rig Pro, thuật toán tự viết local, không API key.</div>
+    <div id="agCharInfo" class="note"></div>
+    <div class="seg small" id="agKind">
+      <button data-kind="mixamo" class="on">Mixamo FBX</button><button data-kind="v2fun">V2Fun BVH/FBX/GLB</button><button data-kind="video">Video mocap</button><button data-kind="library">Clip thư viện</button>
+    </div>
+    <div class="row" id="agRowFile"><label class="filebtn">Import nguồn mocap<input type="file" id="agFile" accept=".fbx,.glb,.gltf"></label>
+      <span class="note">FBX không skin cũng được (chỉ cần skeleton + clip). Nhận Mixamo/V2Fun/ARP c_*/CC_Base_*.</span></div>
+    <div class="row" id="agRowLib" style="display:none"><label>Clip</label><select id="agLibClip" style="flex:1"></select><button id="agLibUse">Dùng làm nguồn</button></div>
+    <div id="agRowVideo" style="display:none">
+      <div class="row"><label class="filebtn">Video file<input type="file" id="agVideoFile" accept="video/*"></label>
+        <button id="agCam">Webcam</button><button id="agRec">● Ghi</button><button id="agStopRec">■ Dừng &amp; dùng bản ghi</button></div>
+      <div class="note">Video mocap dùng MediaPipe (body+hands+face+root) ở panel Motion Capture. Không tải được MediaPipe CDN thì badge báo "chưa kết nối", không có dữ liệu giả.</div>
+    </div>
+    <div id="agSourceInfo" class="note"></div>
+    <div class="row"><button id="agBuildList">Build Bones List (tự map)</button>
+      <button id="agPresetSave">Lưu preset .bmap.json</button>
+      <label class="filebtn">Tải preset<input type="file" id="agPresetFile" accept=".json,.bmap.json"></label></div>
+    <div id="agMapWrap"><table id="agMapTable"></table></div>
+    <div class="row checks"><label><input type="checkbox" id="agRedefineRest"> Redefine Rest Pose = frame đầu nguồn</label>
+      <button id="agRedefineBtn">Áp/khôi phục rest</button></div>
+    <div class="row"><label>Interactive Tweaks — xương</label><select id="agTweakBone" style="flex:1"></select><button id="agTweakClear">Xoá tweak</button></div>
+    <div class="row tri"><label>Rotation° XYZ</label><input type="number" step="1" id="agTwRx" value="0"><input type="number" step="1" id="agTwRy" value="0"><input type="number" step="1" id="agTwRz" value="0"></div>
+    <div class="row tri"><label>Location XYZ</label><input type="number" step="0.01" id="agTwLx" value="0"><input type="number" step="0.01" id="agTwLy" value="0"><input type="number" step="0.01" id="agTwLz" value="0"></div>
+    <div id="agTweakList" class="note"></div>
+    <div class="row"><label>Location Scale Multiplier</label><input type="number" id="agLocScale" step="0.01" min="0.1" max="3" value="1" style="width:64px">
+      <span class="note">mặc định 1 · gợi ý 0.90 khi chân trượt/lún</span></div>
+    <div class="row"><label>Root</label><select id="agRootMode"><option value="root">Root motion (đi thật)</option><option value="inplace">In Place (đứng tại chỗ)</option></select>
+      <label><input type="checkbox" id="agFootLock" checked> Khoá chân IK</label>
+      <label><input type="checkbox" id="agAutoScale" checked> Auto Scale hông</label></div>
+    <div class="row checks"><label><input type="checkbox" id="agQaFix" checked> QA sửa tự động</label>
+      <label><input type="checkbox" id="agExpFbx" checked> Export FBX 7300</label>
+      <label><input type="checkbox" id="agExpGlb" checked> Export GLB</label></div>
+    <div class="row"><button id="agRun" class="primary" style="flex:1">▶ Auto Gen Mocap</button>
+      <button id="agApplyTweak">Áp tweak → clip mới + QA</button><button id="agCancel">Huỷ</button></div>
+    <ol id="agSteps"></ol>
+    <div id="agResults"></div>
+    <div id="agInfo" class="note">Clip võ hiệp gợi ý: Idle/Walk/Run/Attack/DrawSword/Skill/Meditate/Jump (khinh công). Lỗi dừng đúng bước và báo rõ trong danh sách trên + Job Queue (%/ETA/huỷ).</div>
+  </section>
+
+  <section id="sec-mocap" class="panel open">
+    <h3>V2Fun Motion Capture &amp; AI Retargeting</h3>
+    <div id="mcView"><video id="mcVideo" playsinline muted></video><canvas id="mcCanvas"></canvas><div id="mcBadge">Chưa bật</div></div>
+    <div class="row"><button id="mcCam">Camera</button><label class="filebtn">Video<input type="file" id="mcFile" accept="video/*"></label><button id="mcRec">● Ghi</button><button id="mcStop">■ Dừng</button></div>
+    <div class="row checks"><label><input type="checkbox" id="mcBody" checked> Body</label><label><input type="checkbox" id="mcHand"> Hand</label><label><input type="checkbox" id="mcFace"> Face</label><label><input type="checkbox" id="mcRoot" checked> Root motion</label><label><input type="checkbox" id="mcMirror" checked> Mirror</label></div>
+    <div class="row"><label>Smoothing</label><input type="range" id="mcSmooth" min="0" max="95" value="60"><output id="mcSmoothO"></output></div>
+    <div class="row"><label>V2Fun file</label><label class="filebtn">Nhập BVH/FBX/GLB<input type="file" id="v2Import" accept=".bvh,.fbx,.glb,.gltf"></label><button id="v2Export">Xuất BVH (V2Fun)</button></div>
+    <div class="row"><label>Retarget</label><select id="rtSrc"></select><button id="rtGo" class="primary">→ Model hiện tại</button></div>
+    <div id="mapInfo" class="note"></div>
+  </section>
+
+  <section id="sec-lib" class="panel open">
+    <h3>Animation Library &amp; Retargeting</h3>
+    <div class="row"><label class="filebtn">+ Nhập anim (FBX/GLB/BVH)<input type="file" id="libImport" multiple accept=".fbx,.glb,.gltf,.bvh"></label><button id="libExportAll">Xuất tất cả (GLB)</button></div>
+    <div id="clipGrid"></div>
+  </section>
+
+    <section id="sec-remap" class="panel open">
+    <h3>Remap Animation Mixamo</h3>
+    <div class="row"><label class="filebtn">+ Nhập anim nguồn (FBX/GLB)<input type="file" id="rmImport" multiple accept=".fbx,.glb,.gltf"></label>
+      <button id="rmFromLib">Lấy từ thư viện</button></div>
+    <div class="row"><label>Nguồn</label><select id="rmSource" style="flex:1"></select></div>
+    <div id="rmInfo" class="note"></div>
+    <div id="rmMapWrap"><table id="rmMapTable"></table></div>
+    <div class="row checks"><label><input type="checkbox" id="rmAutoScale" checked> Auto Scale (theo chiều cao hông)</label>
+      <label><input type="checkbox" id="rmInPlace"> In Place (đứng tại chỗ)</label></div>
+    <div class="row"><button id="rmRetarget" class="primary">Retarget toàn bộ clip nguồn → rig hiện tại</button></div>
+    <div class="row"><button id="rmFix">Sửa tự động clip lỗi (QA)</button></div>
+    <div id="rmResults"></div>
+    <div class="row"><label>Export</label><button id="rmExpFbxU">FBX 7300 Universal</button><button id="rmExpFbxH">FBX 7300 Humanoid</button><button id="rmExpGlb">GLB (đủ clip)</button></div>
+    <div class="note">Universal giữ mọi xương (gồm twist/ngón); Humanoid bỏ xương twist, tên mixamorig: chuẩn Mixamo.</div>
+  </section>
+
+  <section id="sec-graph" class="panel open">
+    <h3>Graph Editor mini</h3>
+    <div class="row"><label>Xương</label><select id="geBone" style="flex:1"></select>
+      <label>Kênh</label><select id="geChannel">
+        <option>quaternion.x</option><option>quaternion.y</option><option>quaternion.z</option><option>quaternion.w</option>
+        <option>position.x</option><option>position.y</option><option>position.z</option></select></div>
+    <canvas id="geCanvas"></canvas>
+    <div id="geInfo" class="note"></div>
+    <div class="row"><button id="geSmooth">Làm mượt</button><button id="geLoop">Khép loop</button><button id="geCont">Continuity</button></div>
+    <div class="note">3 nút trên tạo clip MỚI (bản gốc giữ nguyên). Kéo điểm key theo trục giá trị sửa trực tiếp track, Ctrl+Z hoàn tác.</div>
+  </section>
+
+  <section id="sec-states" class="panel open">
+    <h3 id="stTitle">Thư viện Animation procedural</h3>
+    <div class="note">Áp cho nhân vật đang import có rig humanoid qua khung canonical. Đây là clip procedural, không phải mocap thật; không cần mạng/API key. Nhân vật mô phỏng chuẩn nằm ở <code>samples/reference/</code> kèm nguồn/giấy phép.</div>
+    <div class="row"><label>Chuẩn mô phỏng</label><select id="stRefKind"><option value="chibi-wuxia" selected>Chibi võ hiệp</option><option value="human-wuxia">Người thật võ hiệp</option><option value="chibi">Chibi</option><option value="human">Người thật</option></select><button id="stRef">Nạp nhân vật chuẩn</button><button id="stCompare">So sánh điểm với chuẩn</button></div>
+    <div class="row checks" id="stList"></div>
+    <div class="row"><button id="stGen" class="primary">Áp thư viện animation cho nhân vật đang import</button><button id="stCheck">Kiểm tra thư viện animation</button></div>
+    <div class="row"><button id="stBlender" class="primary">Test Blender thật (một chạm)</button><button id="stBlenderFix">Test + sửa Blender thật</button></div>
+    <div class="row"><label>Sửa clip đang chọn thành</label><select id="stRepairSel"><option value="">(tự đoán theo tên)</option></select><button id="stRepair">Sửa lỗi</button></div>
+    <div class="row"><button id="stFbx">Xuất FBX 7300 (toàn bộ thư viện)</button><select id="stFbxVer"><option value="7300" selected>FBX 7.3 (7300)</option><option value="7400">FBX 7.4 (7400)</option></select></div>
+    <div id="stInfo" class="note">Clip cũ cùng tên được giữ lại với hậu tố _cu. Test Blender thật xuất FBX 7300 tạm, upload workspace rồi chạy anim_qa/anim_fix bằng Blender headless; bảng điểm hiện từng clip.</div>
+    <div id="stBlenderResult"></div>
+  </section>
+
+  <section id="sec-io" class="panel open">
+    <h3>Import / Export Hub</h3>
+    <div class="row"><label class="filebtn primary">Import FBX/GLB/OBJ…<input type="file" id="fileOpen" accept=".glb,.gltf,.fbx,.obj,.bvh,.dae,.stl,.ply"></label></div>
+    <div class="row"><select id="expFmt">
+      <option value="glb">GLB (kèm animation)</option><option value="gltf">GLTF JSON</option>
+      <option value="fbx">FBX 7300 (tích hợp, không cần Blender)</option><option value="fbxbl">FBX qua Blender (Mixamo preset)</option><option value="obj">OBJ</option><option value="stl">STL</option>
+      <option value="usdz">USDZ</option><option value="bvh">BVH clip đang chọn</option><option value="json">Clip JSON (three)</option>
+      <option value="png">Ảnh PNG viewport</option><option value="sprite">Spritesheet PNG</option></select>
+      <button id="expGo" class="primary">Export</button></div>
+    <div class="row checks"><label><input type="checkbox" id="expEmbed" checked> Embed tất cả clip trong 1 file (multi-clip)</label><label><input type="checkbox" id="expMixamo" checked> Tên xương mixamorig:</label></div>
+    <details id="blPanel" open><summary>Blender MCP &amp; quản lý file FBX</summary>
+      <div class="row"><input id="beUrl" value="" placeholder="http://127.0.0.1:8787"><button id="beCheck">Kết nối</button></div>
+      <div class="row"><label class="filebtn">Upload vào workspace<input type="file" id="beUpload" multiple></label><button id="beRefresh">↻</button><button id="beNewFbx">Tạo FBX từ scene</button></div>
+      <ul id="beFiles" class="files"></ul>
+      <div class="row"><select id="beOp"></select><button id="beRun" class="primary">Chạy</button></div>
+      <div id="beOpArgs"></div>
+      <div class="row"><button id="beScene">Scene info (addon)</button><button id="bePush">Gửi model vào Blender</button></div>
+    </details>
+  </section>
+
+  <section id="sec-assist" class="panel">
+    <h3>Trợ lý (Claude API nếu có key, không thì luật)</h3>
+    <div class="row"><input id="asIn" placeholder="vd: auto rig chibi rồi sửa rung animation"><button id="asGo">Lập kế hoạch</button></div>
+    <div id="asPlan"></div>
+  </section>
+
+  <section id="sec-jobs" class="panel open">
+    <h3>Job Queue &amp; Error Log</h3>
+    <ul id="jobList" class="jobs"></ul>
+    <div class="row"><button id="logClear">Xoá log</button><button id="logSave">Lưu log</button><button id="reportSave">Lưu báo cáo kiểm tra</button></div>
+    <pre id="logBox"></pre>
+  </section>
+</aside>
+</main>
+
+<div id="modal" class="hidden"><div class="box"><h3 id="mTitle"></h3><div id="mBody"></div><div class="row end" id="mBtns"></div></div></div>
+<div id="toasts"></div>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,4 @@
+workspace/
+__pycache__/
+vendor/mediapipe/*
+!vendor/mediapipe/README.md

@@ -1,0 +1,1 @@
+{"bones":52,"file":"Chibi_Wuxia.glb","height_m":1.222,"kind":"chibi","license":"CC0 1.0 Universal","name":"Chibi Wuxia (code-built chibi + code-built wuxia outfit)","source":"code-built: samples/reference/build_chibi_mannequin.py + build_wuxia_outfits.py (original procedural geometry, no external assets)","outfit":"wuxia","base_file":"Chibi_Mannequin.glb"}
