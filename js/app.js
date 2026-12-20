@@ -37,7 +37,11 @@ async function openBuffer(name, buf, { animOnly = false } = {}) {
     info.originalKey = key; const old = S.model;
     setModel(info); rebuildMixer();
     const rig = { root: info.root, bones: info.bones };
-    animations.forEach((c, i) => addClip(c, { source: name, rig, select: i === 0 }));
+    // Open on Idle (or rest-like) clip, not e.g. Dead, so the imported pose
+    // matches the source file; display mode back to Solid = original colours.
+    const idleIdx = animations.findIndex(c => /(^|[|_])idle($|[|_])/i.test(c.name));
+    animations.forEach((c, i) => addClip(c, { source: name, rig, select: i === (idleIdx >= 0 ? idleIdx : 0) }));
+    const dm = $('#dispMode'); if (dm && dm.value !== 'solid') { dm.value = 'solid'; setDisplayMode('solid'); }
     history.push({ label: 'Mở model ' + name, undo: () => { setModel(old); rebuildMixer(); }, redo: () => { setModel(info); rebuildMixer(); } });
     J.done(`${info.meshes.length} mesh, ${info.bones.length} xương, ${animations.length} clip`);
     if (!info.meshes.length && !info.bones.length) toast('File không có mesh/xương hiển thị được', 'err');

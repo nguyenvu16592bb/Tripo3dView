@@ -22,6 +22,105 @@ export const SAN = n => THREE.PropertyBinding.sanitizeNodeName(n);
 export const extOf = n => (n.split('.').pop() || '').toLowerCase();
 
 // ---------- Loading ----------
+const formatOf = ext => ext;
+// Keep imported colours identical to the source file. Fixes the classic
+// "grey clay" import: Blender FBX writes DiffuseColor 0.8 grey (Principled
+// default) even when a base-colour texture is connected, a broad white
+// Phong specular with shininess 0, and FBX->GLB converters write
+// metallicFactor 0.4 on cloth/skin, which turns dark/silver without an
+// environment map. Only these known-default values are corrected; authored
+// tints, per-mesh materials and textures are preserved untouched.
+export function normalizeMaterials(root, format = '') {
+  const notes = [];
+  root.traverse(o => {
+    if (!o.isMesh || !o.material) return;
+    const mats = Array.isArray(o.material) ? o.material : [o.material];
+    for (const m of mats) {
+      if (!m) continue;
+      for (const slot of ['map', 'emissiveMap']) if (m[slot]) { m[slot].colorSpace = THREE.SRGBColorSpace; m[slot].anisotropy = 8; }
+      if (m.map && m.color) {
+        const c = m.color; // working (linear) space: 0.8 sRGB grey ~= 0.603 linear
+        const grey = Math.max(c.r, c.g, c.b) - Math.min(c.r, c.g, c.b) < 0.02;
+        if (grey && c.r > 0.45 && c.r < 0.78) { c.setRGB(1, 1, 1); notes.push(`${m.name || o.name}: diffuse xám mặc định → trắng (giữ màu texture gốc)`); }
+      }
+      if ((m.isMeshPhongMaterial || m.isMeshLambertMaterial) && m.specular && (m.shininess ?? 0) < 1) {
+        if (m.specular.r > 0.2) { m.specular.setRGB(0.04, 0.04, 0.04); notes.push(`${m.name || o.name}: specular trắng shininess 0 → tối (hết phủ bạc)`); }
+      }
+      if (m.isMeshStandardMaterial && m.map && !m.metalnessMap && m.metalness > 0.25 && m.roughness >= 0.85) {
+        notes.push(`${m.name || o.name}: metallic ${m.metalness.toFixed(2)} (roughness ${m.roughness.toFixed(2)}, không metalnessMap) → 0.10 (hết bạc/xám)`);
+        m.metalness = 0.10;
+      }
+      if (!m.map && !m.vertexColors && o.geometry?.attributes?.color) { m.vertexColors = true; notes.push(`${m.name || o.name}: bật vertexColors từ geometry`); }
+      m.needsUpdate = true;
+    }
+  });
+  if (notes.length) log('Import material (' + format + '): ' + [...new Set(notes)].join('; '), 'd');
+  return notes;
+}
+// Blender "bake space" FBX (armature scale 10000, rotated armature node) can
+// import lying on its back in FBXLoader while some clips stand correctly.
+// Detect by measuring head->hips axis at rest and at clip t=0; only when the
+// rest pose itself is lying (file-level axis problem, not a Dead/GetUp clip)
+// apply a measured +-90deg X correction to the hips rest quaternion and to
+// hips quaternion tracks of clips that also start lying. Each correction is
+// kept only if the measured upright score actually improves.
+export function fixLyingAxis(root, animations) {
+  const bones = []; root.traverse(o => { if (o.isBone) bones.push(o); });
+  const hips = bones.find(b => /hips$/i.test(b.name.replace(/[:_]/g, ''))) || bones.find(b => /hips/i.test(b.name));
+  const head = bones.find(b => /head$/i.test(b.name.replace(/[:_]/g, ''))) || bones.find(b => /head/i.test(b.name) && !/top/i.test(b.name));
+  if (!hips || !head) return;
+  const saved = []; root.traverse(o => saved.push([o, o.position.clone(), o.quaternion.clone(), o.scale.clone()]));
+  const restore = () => { for (const [o, p, q, s] of saved) { o.position.copy(p); o.quaternion.copy(q); o.scale.copy(s); } root.updateMatrixWorld(true); };
+  const upright = () => {
+    root.updateMatrixWorld(true);
+    const hp = new THREE.Vector3(), hd = new THREE.Vector3();
+    hips.getWorldPosition(hp); head.getWorldPosition(hd);
+    const d = hd.sub(hp); const len = d.length() || 1;
+    return d.y / len;
+  };
+  restore();
+  const restScore = upright();
+  if (restScore > 0.55) { restore(); return; } // rest already standing: leave file untouched
+  let best = null;
+  for (const deg of [90, -90]) {
+    restore();
+    const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), deg * Math.PI / 180);
+    hips.quaternion.premultiply(q);
+    const score = upright();
+    if (!best || score > best.score) best = { deg, q, score };
+  }
+  restore();
+  if (!best || best.score < 0.7) { restore(); return; }
+  hips.quaternion.premultiply(best.q);
+  const fixed = ['rest'];
+  const mixer = new THREE.AnimationMixer(root);
+  for (const clip of animations) {
+    if (/dead|getup|fall|roll|lie|sleep/i.test(clip.name)) continue;
+    const track = clip.tracks.find(t => t.name === hips.name + '.quaternion');
+    if (!track) continue;
+    const orig = track.values.slice();
+    const act = mixer.clipAction(clip); act.play(); mixer.setTime(0);
+    const before = upright();
+    act.stop(); mixer.uncacheClip(clip);
+    if (before > 0.55) continue;
+    for (let i = 0; i < track.values.length; i += 4) {
+      const cur = new THREE.Quaternion(orig[i], orig[i + 1], orig[i + 2], orig[i + 3]);
+      const n = best.q.clone().multiply(cur);
+      track.values.set([n.x, n.y, n.z, n.w], i);
+    }
+    const act2 = mixer.clipAction(clip); act2.play(); mixer.setTime(0);
+    const after = upright();
+    act2.stop(); mixer.uncacheClip(clip);
+    if (after > before + 0.2) fixed.push(clip.name);
+    else track.values.set(orig);
+  }
+  mixer.uncacheRoot(root);
+  // restore node transforms, then re-apply the rest correction on hips
+  restore();
+  hips.quaternion.premultiply(best.q);
+  root.updateMatrixWorld(true);
+  log(`Import FBX: rest pose nằm ngang (upright ${restScore.toFixed(2)}) → sửa trục X${best.deg}° cho ${fixed.join(', ')} (upright ${best.score.toFixed(2)})`, 'd');
+}
 export async function parseFile(name, buf) {
   const ext = extOf(name); const td = () => new TextDecoder().decode(buf);
   let root, animations = [];
@@ -42,6 +141,8 @@ export async function parseFile(name, buf) {
     case 'ply': { const g = new PLYLoader().parse(buf); g.computeVertexNormals(); root = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: 0xb8c2d0, vertexColors: !!g.attributes.color })); break; }
     default: throw new Error('Định dạng chưa hỗ trợ: .' + ext);
   }
+  normalizeMaterials(root, formatOf(ext));
+  if (ext === 'fbx' || ext === 'dae') fixLyingAxis(root, animations);
   animations = animations.filter(a => a.tracks.length && a.duration > 0);
   root.name = root.name || name.replace(/\.\w+$/, '');
   animations.forEach((a, i) => { if (!a.name || a.name === 'mixamo.com' || a.name === 'Take 001') a.name = name.replace(/\.\w+$/, '') + (animations.length > 1 ? '_' + i : ''); });

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>TRIPO 3D AI RIG & ANIMATION STUDIO PRO</title>
-<link rel="stylesheet" href="css/studio.css">
+<link rel="stylesheet" href="css/studio.css?v=20261220-importfix">
 <style>
 #srMarkerTable,#rmMapTable,#agMapTable{border-collapse:collapse;font-size:10.5px;width:100%}
 #srMarkerTable td,#rmMapTable td,#agMapTable td{padding:1px 2px;color:var(--mu);white-space:nowrap}
@@ -20,7 +20,10 @@
 <script type="importmap">
 { "imports": {
   "three": "./vendor/three/build/three.module.js",
-  "three/addons/": "./vendor/three/jsm/"
+  "three/addons/": "./vendor/three/jsm/",
+  "./js/model.js": "./js/model.js?v=20261220-importfix",
+  "./js/viewport.js": "./js/viewport.js?v=20261220-importfix",
+  "three/addons/loaders/FBXLoader.js": "./vendor/three/jsm/loaders/FBXLoader.js?v=20261220-importfix"
 } }
 </script>
 </head>
@@ -153,7 +156,7 @@
     </div>
     <div id="dispModes">
       <select id="dispMode">
-        <option value="solid">1 Solid</option><option value="wire">2 Wireframe</option><option value="xray">3 X-Ray</option>
+        <option value="solid">1 Solid (màu gốc)</option><option value="wire">2 Wireframe</option><option value="xray">3 X-Ray</option>
         <option value="skeleton">4 Skeleton</option><option value="weight">5 Weight heatmap</option><option value="normal">6 Normal</option><option value="uv">7 UV checker</option><option value="region">8 Vùng trọng số</option>
       </select>
       <label><input type="checkbox" id="showBones" checked> Xương</label>
@@ -333,6 +336,6 @@
 
 <div id="modal" class="hidden"><div class="box"><h3 id="mTitle"></h3><div id="mBody"></div><div class="row end" id="mBtns"></div></div></div>
 <div id="toasts"></div>
-<script type="module" src="js/app.js"></script>
+<script type="module" src="js/app.js?v=20261220-importfix"></script>
 </body>
 </html>

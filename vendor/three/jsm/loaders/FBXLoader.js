@@ -281,7 +281,30 @@ class FBXTreeParser {
 
 		const content = videoNode.Content;
 		const fileName = videoNode.RelativeFilename || videoNode.Filename;
-		const extension = fileName.slice( fileName.lastIndexOf( '.' ) + 1 ).toLowerCase();
+		let extension = fileName.slice( fileName.lastIndexOf( '.' ) + 1 ).toLowerCase();
+
+		// Blender exports embedded textures with RelativeFilename like
+		// "model.fbm/Mesh_0_0_basecolor_png" (no real extension), which used to
+		// make the texture silently drop and the model render grey. Sniff the
+		// magic bytes / "_png|_jpg" suffix when the extension is not usable.
+		if ( ! [ 'bmp', 'jpg', 'jpeg', 'png', 'tif', 'tiff', 'tga' ].includes( extension ) ) {
+
+			const tail = fileName.toLowerCase();
+			if ( /_png$/.test( tail ) ) extension = 'png';
+			else if ( /_jpe?g$/.test( tail ) ) extension = 'jpg';
+			else if ( /_bmp$/.test( tail ) ) extension = 'bmp';
+			else if ( /_tga$/.test( tail ) ) extension = 'tga';
+			else if ( content instanceof ArrayBuffer && content.byteLength > 4 ) {
+
+				const b = new Uint8Array( content, 0, 4 );
+				if ( b[ 0 ] === 0x89 && b[ 1 ] === 0x50 && b[ 2 ] === 0x4E && b[ 3 ] === 0x47 ) extension = 'png';
+				else if ( b[ 0 ] === 0xFF && b[ 1 ] === 0xD8 ) extension = 'jpg';
+				else if ( b[ 0 ] === 0x42 && b[ 1 ] === 0x4D ) extension = 'bmp';
+				else if ( b[ 0 ] === 0x49 && b[ 1 ] === 0x49 || b[ 0 ] === 0x4D && b[ 1 ] === 0x4D ) extension = 'tif';
+
+			}
+
+		}
 
 		let type;
 
@@ -304,6 +327,7 @@ class FBXTreeParser {
 				break;
 
 			case 'tif':
+			case 'tiff':
 
 				type = 'image/tiff';
 				break;

@@ -17,6 +17,19 @@ export function initViewport() {
   V.camera = new THREE.PerspectiveCamera(40, 1, 0.01, 500);
   V.camera.position.set(2.2, 1.6, 3.4);
   sc.add(new THREE.HemisphereLight(0xcfe8ff, 0x202530, 1.6));
+  // Neutral studio environment so PBR materials (metallic/roughness from
+  // GLB/FBX) keep their authored colour instead of turning dark grey/silver
+  // for lack of an environment map. Built from emissive boxes, no HDR file.
+  try {
+    const env = new THREE.Scene();
+    env.background = new THREE.Color(0x30363f);
+    const box = (c, i, w, h, p) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.1), new THREE.MeshBasicMaterial({ color: new THREE.Color(c).multiplyScalar(i) })); m.position.set(...p); m.lookAt(0, 0, 0); env.add(m); };
+    box(0xffffff, 6, 6, 3, [0, 6, 2]); box(0xdfeaff, 3, 5, 4, [-6, 2, 0]); box(0xffe8d0, 2, 5, 4, [6, 1, 0]); box(0xffffff, 1.2, 8, 3, [0, 1, 7]); box(0x8fa3bf, 0.7, 8, 3, [0, 0, -7]);
+    const pm = new THREE.PMREMGenerator(r);
+    sc.environment = pm.fromScene(env, 0.04).texture;
+    if ('environmentIntensity' in sc) sc.environmentIntensity = 0.55;
+    pm.dispose();
+  } catch (e) { log('environment: ' + e.message, 'w'); }
   const dl = new THREE.DirectionalLight(0xffffff, 2.2); dl.position.set(3, 6, 4); sc.add(dl);
   const fill = new THREE.DirectionalLight(0x88aaff, 0.6); fill.position.set(-4, 2, -3); sc.add(fill);
   V.grid = new THREE.GridHelper(10, 40, 0x2b6c8a, 0x1d2a3a); sc.add(V.grid);
