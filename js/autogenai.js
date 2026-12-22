@@ -647,6 +647,219 @@ export const RIG_PRESETS = { meshy: { preset: MESHY_PRESET, label: 'Meshy', note
  * tự động bảo vệ đầu/tay, tay ngoài thân. Chạy local, không API key.
  * Trả {model, report} — model mới (chưa setModel), report đo khớp/weight.
  */
+
+// Align khung Hy3D cho GIỐNG nhân vật Hy3D gốc (sửa 2026-12-22: bản cũ dùng
+// marker chung nên Hips 47% thay vì 34,3% chiều cao, Chest 82% thay vì 43%
+// đoạn hông–cổ, Head suy từ cằm lệch ra trước mặt, ngón thu hẹp 50%).
+// Nguyên tắc: preset Hy3D là chuẩn tỉ lệ đoạn xương; khớp thật của nhân vật
+// đích (nếu đã rig) là mốc giải phẫu; thiếu khớp thì suy theo tỉ lệ Hy3D;
+// marker hình học chỉ được lệch tối đa ~4,5% chiều cao so với preset.
+function alignHy3D({ M, geos, defs, byName, box, H, cx, cz, inv }) {
+  const P = n => byName['mixamorig:' + n];
+  const preset = n => P(n).pos.clone(); // vị trí preset đã scale (trước align)
+  const set = (n, pos) => { if (P(n) && pos) P(n).pos.copy(pos); };
+  const V3 = (x, y, z) => new THREE.Vector3(x, y, z);
+  // --- mốc khớp thật từ rig sẵn có của nhân vật đích ---
+  const tb = {};
+  for (const b of M.bones || []) {
+    const bare = b.name.replace(/^.*mixamorig[:_]?/i, '').replace(/[^A-Za-z0-9]/g, '');
+    if (!bare || tb[bare]) continue;
+    const wp = new THREE.Vector3(); b.getWorldPosition(wp);
+    tb[bare] = wp.applyMatrix4(inv);
+  }
+  const inBox = v => v && v.y > box.min.y - 0.05 * H && v.y < box.max.y + 0.02 * H &&
+    Math.abs(v.x - cx) < 0.55 * H;
+  const core = ['Hips', 'Neck', 'Head', 'LeftArm', 'LeftForeArm', 'LeftHand',
+    'RightArm', 'RightForeArm', 'RightHand', 'LeftUpLeg', 'LeftLeg', 'LeftFoot',
+    'RightUpLeg', 'RightLeg', 'RightFoot'];
+  const rigged = core.every(n => inBox(tb[n])) &&
+    tb.Neck.y > tb.Hips.y + 0.1 * H && tb.Hips.y > box.min.y + 0.12 * H &&
+    tb.Hips.y < box.min.y + 0.62 * H;
+  // lưới ngón Hy3D: giữ nguyên độ xoè/độ dài đốt của preset, xoay theo hướng
+  // bàn tay đích, scale theo độ dài bàn tay đích (không thu hẹp xoè ngón)
+  const fingerGrid = (side, wrist, dir, handLen) => {
+    const handDef = P(side + 'Hand'), midDef = P(side + 'HandMiddle1');
+    const pDir = V3(...midDef.presetPos).sub(V3(...handDef.presetPos)).normalize();
+    const q = new THREE.Quaternion().setFromUnitVectors(pDir, dir.clone().normalize());
+    const scale = handLen / (0.0875 * H);
+    for (const f of ['Thumb', 'Index', 'Middle', 'Ring', 'Pinky']) for (let i = 1; i <= 3; i++) {
+      const d = P(`${side}Hand${f}${i}`); if (!d) continue;
+      const off = V3(...d.presetPos).sub(V3(...handDef.presetPos)).applyQuaternion(q).multiplyScalar(H * scale);
+      set(`${side}Hand${f}${i}`, wrist.clone().add(off));
+    }
+  };
+  if (rigged) {
+    // khớp nào đích có thật thì lấy đúng vị trí đó (áp lên chính mesh Hy3D
+    // cho lệch 0); khớp thiếu suy theo tỉ lệ đoạn xương Hy3D
+    for (const d of defs) {
+      const bare = d.name.replace('mixamorig:', '');
+      if (inBox(tb[bare])) set(bare, tb[bare]);
+    }
+    const hips = P('Hips').pos, neck = P('Neck').pos;
+    if (!inBox(tb.Spine)) set('Spine', hips.clone().lerp(neck, 0.211));   // Hy3D: Spine ở 21,1% hông→cổ
+    if (!inBox(tb.Chest)) set('Chest', hips.clone().lerp(neck, 0.431));   // Hy3D: Chest ở 43,1% hông→cổ
+    if (!inBox(tb.Pelvis)) set('Pelvis', hips.clone().add(V3(0, -0.0104 * H, 0)));
+    for (const side of ['Left', 'Right']) {
+      if (!inBox(tb[side + 'Shoulder']))
+        set(side + 'Shoulder', P('Chest').pos.clone().lerp(P(side + 'Arm').pos, 0.33));
+      if (!inBox(tb[side + 'ToeBase']))
+        set(side + 'ToeBase', P(side + 'Foot').pos.clone().add(V3((side === 'Left' ? 0.025 : -0.025) * H, -0.042 * H, 0.06 * H)));
+      // ngón: đốt thiếu nội suy giữa hai đốt kề; thiếu cả ngón thì lưới preset
+      const wrist = P(side + 'Hand').pos;
+      const foreDir = wrist.clone().sub(P(side + 'ForeArm').pos).normalize();
+      const mid1 = tb[side + 'HandMiddle1'];
+      const handDir = inBox(mid1) ? mid1.clone().sub(wrist).normalize() : foreDir;
+      const handLen = inBox(mid1) ? mid1.distanceTo(wrist)
+        : wrist.distanceTo(P(side + 'ForeArm').pos) * 1.157;
+      const grid = {}; // vị trí lưới preset để lấp ngón thiếu hẳn
+      const handDef = P(side + 'Hand'), midDef = P(side + 'HandMiddle1');
+      const pDir = V3(...midDef.presetPos).sub(V3(...handDef.presetPos)).normalize();
+      const q = new THREE.Quaternion().setFromUnitVectors(pDir, handDir);
+      for (const f of ['Thumb', 'Index', 'Middle', 'Ring', 'Pinky']) for (let i = 1; i <= 3; i++) {
+        const d = P(`${side}Hand${f}${i}`);
+        grid[f + i] = wrist.clone().add(V3(...d.presetPos).sub(V3(...handDef.presetPos))
+          .applyQuaternion(q).multiplyScalar(handLen / 0.0875));
+      }
+      for (const f of ['Thumb', 'Index', 'Middle', 'Ring', 'Pinky']) {
+        const have = [1, 2, 3].map(i => inBox(tb[`${side}Hand${f}${i}`]) ? tb[`${side}Hand${f}${i}`] : null);
+        for (let i = 1; i <= 3; i++) {
+          if (have[i - 1]) continue;
+          if (i === 2 && have[0] && have[2]) set(`${side}Hand${f}2`, have[0].clone().lerp(have[2], 0.5));
+          else if (i === 3 && have[1]) set(`${side}Hand${f}3`, have[1].clone().add(have[1].clone().sub(have[0] || wrist)));
+          else if (i === 1 && have[1]) set(`${side}Hand${f}1`, wrist.clone().lerp(have[1], 0.55));
+          else set(`${side}Hand${f}${i}`, grid[f + i]);
+        }
+      }
+    }
+    return { mode: 'hy3d-bones', body: 'rig sẵn có của nhân vật đích' };
+  }
+  // --- chưa rig: nhận diện cổ/vai/hông từ hình học đích, tỉ lệ đoạn
+  // xương trong từng chuỗi giữ kiểu Hy3D (nhân vật người lớn cổ ~82% chiều
+  // cao, chibi Hy3D cổ 56% — kẹp cứng quanh preset sẽ đặt tay ở eo) ---
+  const pts = [];
+  for (const { g } of geos) {
+    const pa = g.attributes.position, step = Math.max(1, Math.floor(pa.count / 30000));
+    for (let i = 0; i < pa.count; i += step) pts.push(V3(pa.getX(i), pa.getY(i), pa.getZ(i)));
+  }
+  const yN = v => (v.y - box.min.y) / H;
+  // đầu ngón tay hai phía (đỉnh xa trục nhất ở thân trên)
+  const tips = {};
+  for (const side of ['Left', 'Right']) {
+    const sgn = side === 'Left' ? 1 : -1; let tip = null, best = 0;
+    for (const v of pts) {
+      if (sgn * (v.x - cx) < 0.16 * H || yN(v) < 0.18 || yN(v) > 0.92) continue;
+      const d = Math.abs(v.x - cx); if (d > best) { best = d; tip = v; }
+    }
+    tips[side] = tip;
+  }
+  const tipY = (tips.Left && tips.Right) ? (yN(tips.Left) + yN(tips.Right)) / 2 : null;
+  const tPose = tipY !== null && tipY > 0.42 && Math.abs(yN(tips.Left) - yN(tips.Right)) < 0.08;
+  // profile bề rộng thân giữa theo chiều cao -> cổ là chỗ hẹp dưới đầu
+  const NB = 120, prof = [];
+  for (let b = 0; b < NB; b++) {
+    const y0 = b / NB, xs = [];
+    for (const v of pts) if (Math.abs(yN(v) - y0) < 0.006 && Math.abs(v.x - cx) < 0.24 * H) xs.push(v.x);
+    xs.sort((a, b2) => a - b2);
+    prof.push(xs.length > 12 ? (xs[Math.floor(xs.length * 0.97)] - xs[Math.floor(xs.length * 0.03)]) / H : 0);
+  }
+  let neckYN = null;
+  {
+    const lo = tPose ? Math.max(0.5, tipY - 0.01) : 0.5;
+    let headMax = 0; for (let b = Math.floor(lo * NB); b < NB; b++) headMax = Math.max(headMax, prof[b]);
+    for (let b = Math.floor(lo * NB); b < Math.floor(0.93 * NB); b++) {
+      if (prof[b] > 0.02 && prof[b] < 0.62 * headMax) { neckYN = b / NB + 0.01; break; }
+    }
+    if (neckYN !== null && tPose && neckYN < tipY + 0.015) neckYN = tipY + 0.035;
+  }
+  // hông: chỗ tách hai chân (mật độ đỉnh sát trục giữa tụt) ở thân dưới
+  let hipsYN = null;
+  {
+    const occ = [];
+    for (let b = 0; b < NB; b++) {
+      const y0 = b / NB; let center = 0, side = 0;
+      for (const v of pts) {
+        if (Math.abs(yN(v) - y0) > 0.008) continue;
+        if (Math.abs(v.x - cx) < 0.018 * H) center++;
+        else if (Math.abs(v.x - cx) < 0.16 * H) side++;
+      }
+      occ.push({ center, side });
+    }
+    // điểm tách chân = cao độ cao nhất mà trục giữa thưa hẳn trong khi
+    // hai bên vẫn có chân, và ngay phía trên trục giữa còn đặc (thân)
+    for (let b = Math.floor(0.62 * NB); b > Math.floor(0.2 * NB); b--) {
+      const above = occ[Math.min(NB - 1, b + 6)];
+      if (occ[b].side > 25 && occ[b].center < 0.25 * occ[b].side &&
+          above.center > 0.5 * Math.max(above.side, 1)) { hipsYN = b / NB + 0.055; break; }
+    }
+  }
+  let hips = preset('Hips'), neck = preset('Neck');
+  try {
+    suggestMarkers(M);
+    const clampDev = (marker, base, maxDev) => {
+      if (!marker) return base;
+      const dev = marker.clone().sub(base);
+      if (dev.length() > maxDev) dev.setLength(maxDev);
+      return base.clone().add(dev);
+    };
+    hips = clampDev(SR.markers.root, hips, 0.045 * H);
+    neck = clampDev(SR.markers.neck, neck, 0.045 * H);
+  } catch (e) { /* giữ preset */ }
+  if (hipsYN !== null && hipsYN > 0.26 && hipsYN < 0.6) hips.y = box.min.y + hipsYN * H;
+  if (neckYN !== null && neckYN > 0.52 && neckYN < 0.9) neck.y = box.min.y + neckYN * H;
+  // thân hông→cổ không dài quá 36% chiều cao (Hy3D chibi 21,8%, người lớn ~32%)
+  if (hips.y < neck.y - 0.36 * H) hips.y = neck.y - 0.36 * H;
+  if (neck.y < hips.y + 0.14 * H) { hips = preset('Hips'); neck = preset('Neck'); }
+  hips.x = cx; neck.x = cx;
+  // z thân: trung bình z đỉnh gần trục ở cao độ hông/cổ
+  const zAt = y => {
+    const zs = pts.filter(v => Math.abs(v.y - y) < 0.02 * H && Math.abs(v.x - cx) < 0.05 * H).map(v => v.z);
+    return zs.length > 8 ? zs.reduce((a, b) => a + b, 0) / zs.length : null;
+  };
+  const hz = zAt(hips.y), nz = zAt(neck.y);
+  if (hz !== null) hips.z = hz; if (nz !== null) neck.z = nz;
+  set('Hips', hips); set('Neck', neck);
+  set('Spine', hips.clone().lerp(neck, 0.211));
+  set('Chest', hips.clone().lerp(neck, 0.431));
+  set('Pelvis', hips.clone().add(V3(0, -0.0104 * H, 0)));
+  const headScale = THREE.MathUtils.clamp((box.max.y - neck.y) / (0.439 * H), 0.45, 1.4);
+  set('Head', neck.clone().add(V3(0, 0.0404 * H * headScale, -0.002 * H)));
+  for (const side of ['Left', 'Right']) {
+    const sgn = side === 'Left' ? 1 : -1;
+    const arm = preset(side + 'Arm');
+    arm.y = tPose ? box.min.y + tipY * H : neck.y - 0.031 * H;
+    arm.x = cx + sgn * 0.099 * H; arm.z = neck.z - 0.003 * H;
+    set(side + 'Arm', arm);
+    set(side + 'Shoulder', P('Chest').pos.clone().lerp(arm, 0.33));
+    const tip = tips[side];
+    const seg = [0.0944, 0.0756, 0.0875]; // cánh tay/cẳng tay/bàn tay Hy3D (%H)
+    const total = seg.reduce((a, b) => a + b, 0) * H;
+    let dir = V3(sgn, -0.06, 0).normalize(), scale = 1;
+    if (tip && tip.distanceTo(arm) > 0.12 * H) {
+      dir = tip.clone().sub(arm).normalize();
+      scale = THREE.MathUtils.clamp(tip.distanceTo(arm) / total, 0.75, 1.45);
+    }
+    const elbow = arm.clone().addScaledVector(dir, seg[0] * H * scale);
+    const wrist = elbow.clone().addScaledVector(dir, seg[1] * H * scale);
+    set(side + 'ForeArm', elbow); set(side + 'Hand', wrist);
+    fingerGrid(side, wrist, dir, seg[2] * H * scale);
+    // chân: cụm đỉnh sát đất cùng phía -> cổ chân/ngón chân
+    const low = pts.filter(v => v.y < box.min.y + 0.07 * H && sgn * (v.x - cx) > 0.01 * H);
+    let foot = preset(side + 'Foot');
+    if (low.length > 20) {
+      const cen = low.reduce((a, v) => a.add(v), V3(0, 0, 0)).multiplyScalar(1 / low.length);
+      if (Math.abs(cen.x - cx) > 0.035 * H && Math.abs(cen.x - cx) < 0.18 * H)
+        foot = V3(cen.x, box.min.y + 0.045 * H, cen.z - 0.01 * H);
+      const front = low.reduce((a, v) => v.z > a.z ? v : a, low[0]);
+      set(side + 'ToeBase', V3(cx + sgn * THREE.MathUtils.clamp(Math.abs(front.x - cx), 0.05 * H, 0.17 * H),
+        box.min.y + 0.006 * H, front.z - 0.008 * H));
+    }
+    const upLeg = V3(cx + sgn * 0.048 * H, hips.y - 0.024 * H, hips.z);
+    set(side + 'UpLeg', upLeg); set(side + 'Foot', foot);
+    set(side + 'Leg', upLeg.clone().lerp(foot, 0.5));
+  }
+  return { mode: 'hy3d-geometry', body: 'hình học đích + tỉ lệ đoạn xương Hy3D' };
+}
+
 export function buildPresetRig(M, kind = 'meshy') {
   const PRESET = RIG_PRESETS[kind]?.preset || MESHY_PRESET;
   if (!M?.meshes?.length) throw new Error('Chưa có nhân vật — import FBX/GLB/OBJ trước');
@@ -677,7 +890,10 @@ export function buildPresetRig(M, kind = 'meshy') {
   // hierarchy/tên/tỉ lệ đốt, vị trí khớp bám vai/khuỷu/cổ tay/gối/chân thật của đích
   // (preset T-pose tỉ lệ đầu to không khớp mọi nhân vật nếu chỉ scale chiều cao).
   let aligned = null;
-  try {
+  if (kind === 'hy3d') {
+    try { aligned = alignHy3D({ M, geos, defs, byName, box, H, cx, cz, inv }); }
+    catch (e) { log('Hy3D align lỗi, dùng tỉ lệ preset: ' + e.message, 'w'); }
+  } else try {
     suggestMarkers(M);
     const mk = SR.markers, meta = SR.meta;
     const set = (name, pos) => { if (byName[name] && pos) byName[name].pos.copy(pos); };
@@ -834,7 +1050,7 @@ export async function runPresetRig(kind = 'meshy') {
       undo: () => { setModel(prev); rebuildMixer(); }, redo: () => { setModel(nm); rebuildMixer(); } });
     const resEl = $('#agaResults');
     if (resEl) resEl.innerHTML = `<h4>Khung xương ${label} local</h4>
-      <div class="note">Nguồn preset: ${esc(report.source)} · ${report.bones} xương mixamorig:* (${presetNote}) · xương có weight ${report.weightedBones}/${report.bones}${report.unweighted.length ? ' · không weight: ' + esc(report.unweighted.join(', ')) : ''} · ${report.verts.toLocaleString()} đỉnh · scale thân x${report.scaleX} z${report.scaleZ} theo tỉ lệ nhân vật đích.
+      <div class="note">Nguồn preset: ${esc(report.source)} · ${report.bones} xương mixamorig:* (${presetNote}) · xương có weight ${report.weightedBones}/${report.bones}${report.unweighted.length ? ' · không weight: ' + esc(report.unweighted.join(', ')) : ''} · ${report.verts.toLocaleString()} đỉnh · scale thân x${report.scaleX} z${report.scaleZ} theo tỉ lệ nhân vật đích${report.aligned ? ' · align: ' + esc(report.aligned.mode + ' — ' + report.aligned.body) : ''}.
       Tên xương đã là mixamorig:* nên xuất GLB/FBX giữ nguyên tên (dấu hai chấm) là sang Mixamo được. Meshy 28 xương chỉ ngón Middle — muốn đủ ngón chọn Hy3D 52 xương hoặc Auto Gen AI. Ctrl+Z khôi phục rig cũ.</div>
       <div class="row"><button id="agaMeshyPose" class="primary">Thử pose</button><button id="agaMeshyGlb">Xuất GLB (khung ${label})</button><button id="agaMeshyFbx">Xuất FBX 7300 mixamorig:* (khung ${label})</button></div>`;
     const poseBtn = $('#agaMeshyPose');
