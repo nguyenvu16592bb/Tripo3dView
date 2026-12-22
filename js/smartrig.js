@@ -6,7 +6,7 @@
 import * as THREE from 'three';
 import { S, $, $$, on, emit, log, toast, history, job, download, esc, confirmBox } from './core.js';
 import { V, pointerRay, viewPreset } from './viewport.js';
-import { parseFile, analyze, setModel, smoothWeightsTopo, assertSkeletonUnlocked, exportGLB, SAN } from './model.js';
+import { parseFile, analyze, setModel, smoothWeightsTopo, assertSkeletonUnlocked, exportGLB, SAN, bakeRestGeos } from './model.js';
 import { A, addClip, libCmd, curItem, selectClip, rebuildMixer, retarget, stripRig, toRest, storeRest,
   applyTime, setPlaying, smoothClip, loopBlend, fixContinuity, clipMatchesModel } from './anim.js';
 import { detectMap, CANON, CONVENTIONS } from './bones.js';
@@ -39,10 +39,10 @@ const MCOLOR = { neck: 0xb07cff, chin: 0xffd34d, root: 0xff4d5e };
 
 // ---------- gom đỉnh trong không gian root ----------
 function rootGeos(M) {
-  M.root.updateMatrixWorld(true);
-  const inv = new THREE.Matrix4().copy(M.root.matrixWorld).invert();
-  return M.meshes.map(m => { const g = m.geometry.clone();
-    g.applyMatrix4(new THREE.Matrix4().multiplyMatrices(inv, m.matrixWorld)); return { m, g }; });
+  // đỉnh da bake ở rest pose: geometry thô là bind pose (FBX bake-space còn
+  // nằm ngang) trong khi clip đang phát đặt khớp ở tư thế khác — marker/rig
+  // dựng từ geometry thô sẽ lệch khỏi da (lỗi xương không khớp nhân vật).
+  return bakeRestGeos(M);
 }
 function sampleVerts(geos, cap = 90000) {
   let total = 0; for (const { g } of geos) total += g.attributes.position.count;

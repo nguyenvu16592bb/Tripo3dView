@@ -161,6 +161,55 @@ export function analyze(root, name, format) {
   return { root, name, format, meshes, skinned, bones };
 }
 
+/**
+ * Geometry trong không gian root ở REST pose, đỉnh da đã bake theo skinning.
+ * Cần thiết vì: (1) geometry gốc là bind pose nhưng clip đang phát đặt khớp
+ * ở tư thế khác — đo khớp/áp khung mới theo tư thế clip thì xương treo lệch
+ * khỏi da; (2) FBX bake-space geometry bind nằm ngang, nhân vật chỉ đứng
+ * nhờ clip + sửa trục hông — áp khung lên geometry thô sẽ ra nhân vật nằm.
+ * Tự chụp transform xương, về rest, bake, rồi khôi phục nguyên trạng.
+ */
+export function bakeRestGeos(M) {
+  const bones = M.bones || [];
+  for (const b of bones) if (!b.userData.rest) b.userData.rest = { p: b.position.clone(), q: b.quaternion.clone(), s: b.scale.clone() };
+  const snap = bones.map(b => [b, b.position.clone(), b.quaternion.clone(), b.scale.clone()]);
+  for (const b of bones) { const r = b.userData.rest; b.position.copy(r.p); b.quaternion.copy(r.q); b.scale.copy(r.s); }
+  M.root.updateMatrixWorld(true);
+  const inv = new THREE.Matrix4().copy(M.root.matrixWorld).invert();
+  const geos = M.meshes.map(m => {
+    const g = m.geometry.clone();
+    const toRoot = new THREE.Matrix4().multiplyMatrices(inv, m.matrixWorld);
+    if (!m.isSkinnedMesh || !m.skeleton || !g.attributes.skinIndex) { g.applyMatrix4(toRoot); return { m, g }; }
+    m.skeleton.update();
+    const pa = g.attributes.position, na = g.attributes.normal;
+    const si = g.attributes.skinIndex, sw = g.attributes.skinWeight;
+    const boneMats = m.skeleton.bones.map((b, i) => new THREE.Matrix4().fromArray(m.skeleton.boneMatrices, i * 16));
+    const pre = new THREE.Matrix4().multiplyMatrices(toRoot, m.bindMatrixInverse);
+    const normMats = boneMats.map(bm => new THREE.Matrix3().getNormalMatrix(
+      new THREE.Matrix4().multiplyMatrices(pre, bm).multiply(m.bindMatrix)));
+    const v = new THREE.Vector3(), tv = new THREE.Vector3(), nv = new THREE.Vector3();
+    for (let i = 0; i < pa.count; i++) {
+      v.fromBufferAttribute(pa, i).applyMatrix4(m.bindMatrix);
+      tv.set(0, 0, 0); let dom = 0, dw = -1;
+      for (let k = 0; k < 4; k++) {
+        const w = sw.getComponent(i, k); if (!w) continue;
+        const bi = si.getComponent(i, k);
+        tv.addScaledVector(v.clone().applyMatrix4(boneMats[bi]), w);
+        if (w > dw) { dw = w; dom = bi; }
+      }
+      tv.applyMatrix4(pre);
+      pa.setXYZ(i, tv.x, tv.y, tv.z);
+      if (na) { nv.fromBufferAttribute(na, i).applyMatrix3(normMats[dom]).normalize(); na.setXYZ(i, nv.x, nv.y, nv.z); }
+    }
+    pa.needsUpdate = true; if (na) na.needsUpdate = true;
+    g.computeBoundingBox(); g.computeBoundingSphere();
+    return { m, g };
+  });
+  for (const [b, p, q, s] of snap) { b.position.copy(p); b.quaternion.copy(q); b.scale.copy(s); }
+  M.root.updateMatrixWorld(true);
+  return geos;
+}
+
 export function setModel(m, { keepClips = true } = {}) {
   S.model = m; S.selBone = null; V.errBones.clear();
   setModelObject(m);
@@ -279,7 +328,7 @@ export function buildAutoRig(M, conv = 'mixamo', body = 'adult', smooth = 2) {
   const root = M.root; root.updateMatrixWorld(true);
   const inv = new THREE.Matrix4().copy(root.matrixWorld).invert();
   // gather vertices in root space
-  const geos = M.meshes.map(m => { const g = m.geometry.clone(); g.applyMatrix4(new THREE.Matrix4().multiplyMatrices(inv, m.matrixWorld)); return { m, g }; });
+  const geos = bakeRestGeos(M);
   const box = new THREE.Box3(); geos.forEach(({ g }) => { g.computeBoundingBox(); box.union(g.boundingBox); });
   const H = box.max.y - box.min.y, y0 = box.min.y, cx = (box.min.x + box.max.x) / 2, cz = (box.min.z + box.max.z) / 2;
   const CHIBI = { hips: .30, spine: .35, spine1: .41, spine2: .48, neck: .60, head: .64, shY: .56, knee: .15, foot: .035 };

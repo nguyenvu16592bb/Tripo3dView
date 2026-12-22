@@ -6,10 +6,10 @@ import * as THREE from 'three';
 import { SimplifyModifier } from 'three/addons/modifiers/SimplifyModifier.js';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { S, $, $$, emit, log, toast, history, job, esc, fmtBytes, nextFrame } from './core.js';
-import { analyze, setModel, exportGLB, transferSkin, smoothWeightsTopo, normalizeMaterials, SAN } from './model.js';
+import { analyze, setModel, exportGLB, transferSkin, smoothWeightsTopo, normalizeMaterials, SAN, bakeRestGeos } from './model.js';
 import { buildState } from './states.js';
 import { measureClip } from './animqa.js';
-import { addClip, selectClip, rebuildMixer, toRest, storeRest, fixContinuity, smoothClip, loopBlend, setPlaying } from './anim.js';
+import { addClip, selectClip, rebuildMixer, toRest, storeRest, fixContinuity, smoothClip, loopBlend, setPlaying, retarget } from './anim.js';
 import { SR, suggestMarkers, buildSmartRig } from './smartrig.js';
 import { detectMap } from './bones.js';
 import { exportFBX as writeFBX } from './fbx.js';
@@ -863,12 +863,20 @@ function alignHy3D({ M, geos, defs, byName, box, H, cx, cz, inv }) {
 export function buildPresetRig(M, kind = 'meshy') {
   const PRESET = RIG_PRESETS[kind]?.preset || MESHY_PRESET;
   if (!M?.meshes?.length) throw new Error('Chưa có nhân vật — import FBX/GLB/OBJ trước');
+  // BẮT BUỘC về bind/rest pose trước khi đo khớp: geometry là bind pose
+  // (A/T-pose) nhưng lúc user bấm nút, clip Idle đang phát nên khớp rig cũ
+  // ở tư thế Idle (tay xuôi). Đo khớp ở tư thế Idle rồi bind da A-pose vào
+  // khung đó => xương hiển thị treo lệch khỏi nhân vật, da không dính xương
+  // (lỗi user báo 2026-12-22). Chụp transform hiện tại, về rest, đo/áp
+  // khung, xong khôi phục nguyên trạng cho model cũ (Ctrl+Z vẫn đúng).
+  storeRest(M.bones || []);
+  const posedSnap = (M.bones || []).map(b => [b, b.position.clone(), b.quaternion.clone(), b.scale.clone()]);
+  toRest(M.bones || []);
   M.root.updateMatrixWorld(true);
   const inv = new THREE.Matrix4().copy(M.root.matrixWorld).invert();
-  const geos = M.meshes.map(m => { const g = m.geometry.clone();
-    g.applyMatrix4(new THREE.Matrix4().multiplyMatrices(inv, m.matrixWorld));
-    g.deleteAttribute('skinIndex'); g.deleteAttribute('skinWeight');
-    return { m, g }; });
+  // đỉnh da bake ở rest pose (FBX bake-space geometry thô nằm ngang)
+  const geos = bakeRestGeos(M);
+  geos.forEach(({ g }) => { g.deleteAttribute('skinIndex'); g.deleteAttribute('skinWeight'); });
   const box = new THREE.Box3(); geos.forEach(({ g }) => { g.computeBoundingBox(); box.union(g.boundingBox); });
   const H = box.max.y - box.min.y; if (!(H > 0)) throw new Error('Mesh không có chiều cao');
   const cx = (box.min.x + box.max.x) / 2, cz = (box.min.z + box.max.z) / 2;
@@ -1029,6 +1037,8 @@ export function buildPresetRig(M, kind = 'meshy') {
     unweighted: list.map(b => b.name).filter(n => !weighted.has(n)),
     verts: totalVerts, height: H, scaleX: +(sx / H).toFixed(3), scaleZ: +(sz / H).toFixed(3),
     source: PRESET.source, aligned, kind };
+  for (const [b, p, q, s] of posedSnap) { b.position.copy(p); b.quaternion.copy(q); b.scale.copy(s); }
+  M.root.updateMatrixWorld(true);
   return { model: nm, report };
 }
 
@@ -1046,8 +1056,26 @@ export async function runPresetRig(kind = 'meshy') {
     const { model: nm, report } = buildPresetRig(M, kind);
     const prev = M;
     setModel(nm); rebuildMixer();
+    // Clip cũ trong thư viện là track xoay của rig cũ — phát thẳng lên khung
+    // mới (rest orientation khác) sẽ xoắn da. Retarget sang khung mới để
+    // xương + da đi cùng nhau khi Play; Ctrl+Z khôi phục clip gốc.
+    const clipSnap = S.clips.map(c => [c, c.clip, c.rig]);
+    let rtCount = 0;
+    try {
+      for (const it of S.clips) {
+        if (!it.rig || (it.rig.root !== prev.root && it.rig.bones !== prev.bones)) continue;
+        const r = retarget(it, nm);
+        it.clip = r.clip; it.rig = { root: nm.root, bones: nm.bones }; rtCount++;
+      }
+    } catch (e) { log(`Retarget clip sang khung ${label} lỗi: ${e.message}`, 'w'); }
+    const clipSnap2 = S.clips.map(c => [c, c.clip, c.rig]);
+    const restoreClips = snap => { for (const [c, clip, rig] of snap) { c.clip = clip; c.rig = rig; } emit('clips'); };
+    const idleIt = S.clips.find(c => /(^|[|_])idle($|[|_])/i.test(c.name)) || S.clips[0];
+    if (rtCount && idleIt) { selectClip(idleIt.id, true); setPlaying(true); }
+    report.retargetedClips = rtCount;
     history.push({ label: `Khung xương ${label} local (${report.bones} xương)`,
-      undo: () => { setModel(prev); rebuildMixer(); }, redo: () => { setModel(nm); rebuildMixer(); } });
+      undo: () => { restoreClips(clipSnap); setModel(prev); rebuildMixer(); if (idleIt) selectClip(idleIt.id, true); },
+      redo: () => { restoreClips(clipSnap2); setModel(nm); rebuildMixer(); if (idleIt) selectClip(idleIt.id, true); } });
     const resEl = $('#agaResults');
     if (resEl) resEl.innerHTML = `<h4>Khung xương ${label} local</h4>
       <div class="note">Nguồn preset: ${esc(report.source)} · ${report.bones} xương mixamorig:* (${presetNote}) · xương có weight ${report.weightedBones}/${report.bones}${report.unweighted.length ? ' · không weight: ' + esc(report.unweighted.join(', ')) : ''} · ${report.verts.toLocaleString()} đỉnh · scale thân x${report.scaleX} z${report.scaleZ} theo tỉ lệ nhân vật đích${report.aligned ? ' · align: ' + esc(report.aligned.mode + ' — ' + report.aligned.body) : ''}.
