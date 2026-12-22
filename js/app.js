@@ -16,6 +16,7 @@ import { measureClip } from './animqa.js';
 import { SR, initSmartRig, suggestMarkers, createRigFromMarkers, poseTest, importRemapSource, retargetAll, fixRemapped, drawGraph } from './smartrig.js';
 import { IK, ikStart, ikStop, ikFrame } from './ik.js';
 import { AG, initAutoGen, runAutoGen, importAutoGenSource, applyTweaksToLast, normalizeSource, redefineRestPose, footLockClip, loadBmapPreset } from './autogen.js';
+import { AGA, initAutoGenAI, runAutoGenAI, runMeshyRig, runHy3DRig, runPresetRig, runReduceSize, buildMeshyRig, buildHy3DRig, buildPresetRig, makeMixamoModel, makeMeshOnlyModel, pairQuads } from './autogenai.js';
 import { U, KINDS, restore as restoreRef, setRef, setLocked, verifyRef, setSlot, clearSlot, syncAll, compareToRef, applyResult, showVariant } from './unify.js';
 
 let rigConv = 'mixamo';
@@ -34,7 +35,7 @@ async function openBuffer(name, buf, { animOnly = false } = {}) {
       J.done(`${animations.length} clip → thư viện`); log(`Nhập ${animations.length} animation từ ${name} (rig nguồn ${rig.bones.length} xương)`, 'o');
       return;
     }
-    info.originalKey = key; const old = S.model;
+    info.originalKey = key; info.fileSize = buf.byteLength; info.fileName = name; const old = S.model;
     setModel(info); rebuildMixer();
     const rig = { root: info.root, bones: info.bones };
     // Open on Idle (or rest-like) clip, not e.g. Dead, so the imported pose
@@ -352,6 +353,8 @@ function wire() {
   V.regionPainter = paintRegions; V.frameHooks.push(ikFrame);
   initSmartRig(); // Smart Rig + Remap Mixamo + Graph Editor mini
   initAutoGen(); // Auto Gen Mocap một chạm
+  initAutoGenAI(); // Auto Gen AI: retopo quad + Idle/Walk/Run/Dead + Mixamo
+  window.__aga = { AGA, runAutoGenAI, runMeshyRig, runHy3DRig, runPresetRig, runReduceSize, buildMeshyRig, buildHy3DRig, buildPresetRig, makeMixamoModel, makeMeshOnlyModel, pairQuads }; // cho kiểm chứng tự động
   const chip = st => `<span class="chip ${st}">${{ pass: 'PASS', warn: 'WARN', fail: 'FAIL', wait: '…' }[st]}</span>`;
   const renderLab = () => { const res = LAB.last?.results; $('#labList').innerHTML = TESTS.map(([id, name, desc], i) => { const r = res?.[i];
       const met = r ? Object.entries(r.m || {}).slice(0, 4).map(([k, v]) => `${k}: ${v}`).join(' · ') : desc;

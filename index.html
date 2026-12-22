@@ -4,13 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>TRIPO 3D AI RIG & ANIMATION STUDIO PRO</title>
-<link rel="stylesheet" href="css/studio.css?v=20261220-importfix">
+<link rel="stylesheet" href="css/studio.css?v=20261222-autogenai">
 <style>
 #srMarkerTable,#rmMapTable,#agMapTable{border-collapse:collapse;font-size:10.5px;width:100%}
 #srMarkerTable td,#rmMapTable td,#agMapTable td{padding:1px 2px;color:var(--mu);white-space:nowrap}
-#agSteps{list-style:none;margin:4px 0;padding:0;font-size:11px;color:var(--mu)}
-#agSteps li{padding:1px 0}#agSteps li.ag-ok{color:var(--ok)}#agSteps li.ag-run{color:#fff}#agSteps li.ag-fail{color:var(--er)}
-#agSteps small{color:var(--mu)}
+#agaSteps,#agSteps{list-style:none;margin:4px 0;padding:0;font-size:11px;color:var(--mu)}
+#agaSteps li,#agSteps li{padding:1px 0}#agaSteps li.ag-ok,#agSteps li.ag-ok{color:var(--ok)}#agaSteps li.ag-run,#agSteps li.ag-run{color:#fff}#agaSteps li.ag-fail,#agSteps li.ag-fail{color:var(--er)}
+#agaSteps small,#agSteps small{color:var(--mu)}
 #srMarkerTable input{width:58px;padding:2px 3px}
 #rmMapTable select,#agMapTable select{width:100%;max-width:150px;padding:2px}
 #srMarkerWrap,#rmMapWrap,#agMapWrap{max-height:230px;overflow:auto}
@@ -21,9 +21,13 @@
 { "imports": {
   "three": "./vendor/three/build/three.module.js",
   "three/addons/": "./vendor/three/jsm/",
-  "./js/model.js": "./js/model.js?v=20261220-importfix",
-  "./js/viewport.js": "./js/viewport.js?v=20261220-importfix",
-  "three/addons/loaders/FBXLoader.js": "./vendor/three/jsm/loaders/FBXLoader.js?v=20261220-importfix"
+  "./js/model.js": "./js/model.js?v=20261222-autogenai",
+  "./js/viewport.js": "./js/viewport.js?v=20261222-autogenai",
+  "./js/autogenai.js": "./js/autogenai.js?v=20261222-autogenai",
+  "./js/meshy-preset.js": "./js/meshy-preset.js?v=20261222-autogenai",
+  "./js/hy3d-preset.js": "./js/hy3d-preset.js?v=20261222-autogenai",
+  "./js/fbx.js": "./js/fbx.js?v=20261222-autogenai",
+  "three/addons/loaders/FBXLoader.js": "./vendor/three/jsm/loaders/FBXLoader.js?v=20261222-autogenai"
 } }
 </script>
 </head>
@@ -31,6 +35,7 @@
 <header id="top">
   <div class="brand"><b>TRIPO 3D</b> RIG &amp; ANIM STUDIO <i>PRO</i></div>
   <nav id="tabs">
+    <button data-sec="sec-autogenai">✨ Auto Gen AI<small>retopo quad 5000 + Idle/Walk/Run/Dead + Mixamo</small></button>
     <button data-sec="sec-sync">Đồng bộ 4 nguồn<small>Mixamo chuẩn 🔒</small></button>
     <button data-sec="sec-lab">3D Lab Test<small>15 bài · sửa lỗi</small></button>
     <button data-sec="sec-states">Thư viện Animation<small id="stTabCount">36+ clip procedural</small></button>
@@ -163,6 +168,7 @@
       <label><input type="checkbox" id="showGrid" checked> Lưới</label>
     </div>
     <canvas id="view"></canvas>
+    <button id="agaFab" title="Auto Gen AI: retopology quad + animation + Mixamo một chạm">✨ Auto Gen AI</button>
     <div id="dropHint">Kéo thả GLB / GLTF / FBX / OBJ / BVH / DAE / STL / PLY vào đây</div>
 
     <div id="propPanel" class="float mini">
@@ -200,6 +206,31 @@
 
 <!-- ============ RIGHT ============ -->
 <aside id="right" class="col">
+  <section id="sec-autogenai" class="panel open">
+    <h3>✨ Auto Gen AI — một chạm</h3>
+    <div class="note">Retopology quad ~5000 polygon → Smart Rig nếu chưa rig → Idle/Walk/Run/Dead → QA sửa tự động → xuất GLB/FBX 7300 + bản Mixamo chuẩn + mesh-only Auto-Rigger. Chạy local, không API key.</div>
+    <div id="agaInfo" class="note"></div>
+    <div class="row"><label>Polygon mục tiêu</label><input type="number" id="agaTarget" value="5000" min="500" max="50000" step="100" style="width:84px">
+      <span class="note">500–50.000</span></div>
+    <div class="seg small" id="agaMode"><button data-m="quad" class="on">Quad</button><button data-m="tri">Triangle</button></div>
+    <div class="row checks"><label><input type="checkbox" id="agaClipIdle" checked> Idle</label><label><input type="checkbox" id="agaClipWalk" checked> Walk</label><label><input type="checkbox" id="agaClipRun" checked> Run</label><label><input type="checkbox" id="agaClipDead" checked> Dead</label></div>
+    <div class="row checks"><label><input type="checkbox" id="agaExpGlb" checked> GLB</label><label><input type="checkbox" id="agaExpFbx" checked> FBX 7300 (quad)</label><label><input type="checkbox" id="agaExpMixamo" checked> Mixamo chuẩn</label><label><input type="checkbox" id="agaExpMeshOnly" checked> Mesh-only Auto-Rigger</label></div>
+    <div class="row"><button id="agaMeshy" style="flex:1;padding:8px">🦴 Tạo khung xương Meshy local</button><button id="agaHy3d" style="flex:1;padding:8px">🦴 Tạo khung xương Hy3D local</button></div>
+    <div class="note">So sánh preset trích từ file bạn upload, chạy local không API key: <b>Meshy</b> 28 xương, chỉ ngón Middle mỗi tay (6/30 đốt), Spine1/Spine2, không twist. <b>Hy3D</b> 52 xương, đủ 30 đốt ngón, Pelvis+Chest thay Spine1/Spine2, không twist/End — gần chuẩn Mixamo 52 hơn. Cả hai áp cho nhân vật đang import, căn khớp theo tỉ lệ đích, xuất GLB/FBX giữ tên mixamorig:*.</div>
+    <div class="row"><button id="agaReduce" style="flex:1;padding:8px">🗜 Giảm Dung Lượng + Mixamo FBX 7300</button></div>
+    <div class="row"><label>Texture</label><select id="agaTexTier"><option value="2048" selected>2048 giữ nét</option><option value="1024">1024 nhẹ</option><option value="512">512 siêu nhẹ</option></select>
+      <label><input type="checkbox" id="agaReduceMeshOnly" checked> mesh-only autorig</label>
+      <label><input type="checkbox" id="agaReduceCap" checked> tris &gt;50.000 thì giảm về 46.000</label></div>
+    <div class="note">Giảm dung lượng kiểu các vòng file Drive: nén texture JPEG chất lượng cao theo tầng, giữ màu gốc không nhạt/bạc (sửa specular/emissive trắng), giữ nguyên mesh/UV/hình/tay/chân, chuyển Mixamo FBX 7300 thật mixamorig:* đủ ngón, T-pose, texture nhúng. Kết quả hiện dung lượng trước→sau + % giảm.</div>
+    <div class="row"><button id="agaRun" class="primary" style="flex:1;padding:9px;font-size:13px">✨ Auto Gen AI</button><button id="agaCancel">Huỷ</button></div>
+    <progress id="agaBar" value="0" max="1" style="width:100%;height:8px"></progress>
+    <div id="agaBarTxt" class="note"></div>
+    <ol id="agaSteps"></ol>
+    <div id="agaResults"></div>
+    <div class="note">File <b>_mixamo.fbx</b>: upload Mixamo → Animation → Upload Character. File <b>_mixamo_autorig_meshonly.fbx</b>: upload Mixamo Auto-Rigger. Quad không hứa 100% — tỉ lệ thật hiện ở kết quả. Ctrl+Z khôi phục bản trước retopo.</div>
+  </section>
+
+
   <section id="sec-autogen" class="panel open">
     <h3>Auto Gen Mocap (một chạm)</h3>
     <div class="note">Luồng: Character → Rig (chưa rig thì Smart Rig tự gợi ý marker + tạo) → Source → Freeze/chuẩn hoá → Build Bones List/Map → Retarget + Tweaks → QA đo điểm + sửa → Export FBX 7300 + GLB. Học quy trình remap mocap kiểu Auto-Rig Pro, thuật toán tự viết local, không API key.</div>
@@ -336,6 +367,6 @@
 
 <div id="modal" class="hidden"><div class="box"><h3 id="mTitle"></h3><div id="mBody"></div><div class="row end" id="mBtns"></div></div></div>
 <div id="toasts"></div>
-<script type="module" src="js/app.js?v=20261220-importfix"></script>
+<script type="module" src="js/app.js?v=20261222-autogenai"></script>
 </body>
 </html>

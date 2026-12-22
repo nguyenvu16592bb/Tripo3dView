@@ -249,9 +249,9 @@ function applyPose(C, p, mode, lock = null) {
   const W = new Map();
   const curW = b => W.get(b) || (b.parent && b.parent.isBone ? curW(b.parent).clone().multiply(b.quaternion) : restW.get(b));
   const setW = (b, q) => { const pw = b.parent && b.parent.isBone ? curW(b.parent) : (b.parent ? b.parent.getWorldQuaternion(new THREE.Quaternion()).premultiply(rq) : new THREE.Quaternion()); b.quaternion.copy(pw.clone().invert().multiply(q)); W.set(b, q); };
-  const delta = b => curW(b).clone().multiply(restW.get(b).clone().invert());
-  const rel = (b, q) => { if (!b) return; const pd = b.parent && b.parent.isBone ? delta(b.parent) : new THREE.Quaternion(); setW(b, q.clone().multiply(pd).multiply(restW.get(b))); };
-  const aim = (b, child, dir) => { if (!b || !child) return; const pd = b.parent && b.parent.isBone ? delta(b.parent) : new THREE.Quaternion();
+  const delta = b => (b && restW.has(b)) ? curW(b).clone().multiply(restW.get(b).clone().invert()) : new THREE.Quaternion();
+  const rel = (b, q) => { if (!b || !restW.has(b)) return; const pd = b.parent && b.parent.isBone ? delta(b.parent) : new THREE.Quaternion(); setW(b, q.clone().multiply(pd).multiply(restW.get(b))); };
+  const aim = (b, child, dir) => { if (!b || !child || !RP.has(b) || !RP.has(child) || !restW.has(b)) return; const pd = b.parent && b.parent.isBone ? delta(b.parent) : new THREE.Quaternion();
     const rd = RP.get(child).clone().sub(RP.get(b)).normalize().applyQuaternion(pd); setW(b, new THREE.Quaternion().setFromUnitVectors(rd, dir.clone().normalize()).multiply(pd).multiply(restW.get(b))); };
   const hips = B('hips');
   setW(hips, eulQ(p.hp, p.hyaw, p.hr).multiply(restW.get(hips)));
@@ -269,9 +269,9 @@ function applyPose(C, p, mode, lock = null) {
       if (mode === 'clamp' && Math.abs(p.hp) > 30) fd.applyQuaternion(hd); aim(B(s + 'Foot'), toe, fd); }
     // fist: curl fingers toward the palm
     const fist = p[s === 'l' ? 'fistL' : 'fistR'];
-    for (const f of (s === 'l' ? C.fingersL : C.fingersR)) { const kid = f.children.find(c => c.isBone); if (!kid) continue; const pd = delta(f.parent);
+    for (const f of (s === 'l' ? C.fingersL : C.fingersR)) { const kid = f.children.find(c => c.isBone && RP.has(c)); if (!kid || !RP.has(f) || !restW.has(f)) continue; const pd = delta(f.parent);
       const fd = RP.get(kid).clone().sub(RP.get(f)).normalize(); const th1 = M.bones.find(b => new RegExp(`${s === 'l' ? 'Left' : 'Right'}HandThumb1$`).test(b.name)); const pk = M.bones.find(b => new RegExp(`${s === 'l' ? 'Left' : 'Right'}HandPinky1$`).test(b.name));
-      const sideV = th1 && pk ? RP.get(th1).clone().sub(RP.get(pk)) : V(0, 0, 1); const palm = new THREE.Vector3().crossVectors(fd, sideV).multiplyScalar(side).normalize();
+      const sideV = th1 && pk && RP.has(th1) && RP.has(pk) ? RP.get(th1).clone().sub(RP.get(pk)) : V(0, 0, 1); const palm = new THREE.Vector3().crossVectors(fd, sideV).multiplyScalar(side).normalize();
       const ax = new THREE.Vector3().crossVectors(fd, palm).normalize().applyQuaternion(pd); const seg = /1$/.test(f.name) ? 75 : /2$/.test(f.name) ? 95 : 65;
       setW(f, new THREE.Quaternion().setFromAxisAngle(ax, -fist * seg * D2R).multiply(pd).multiply(restW.get(f))); }
   }

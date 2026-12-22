@@ -58,10 +58,12 @@ const isDup = b => !!(b.parent && b.parent.isBone && b.parent.name === b.name);
 function normScale(m) { const p = new THREE.Vector3(), q = new THREE.Quaternion(), s = new THREE.Vector3(); m.decompose(p, q, s); return new THREE.Matrix4().compose(p, q, new THREE.Vector3(1, 1, 1)); }
 const unwrap = (prev, e) => prev ? e.map((v, i) => { let x = v; while (x - prev[i] > 180) x -= 360; while (x - prev[i] < -180) x += 360; return x; }) : e;
 const toDeg = 180 / Math.PI;
-async function imageBytes(tex) {
+async function imageBytes(tex, transparent = false) {
   const img = tex?.image; if (!img || !img.width) return null;
   try { const cv = document.createElement('canvas'); cv.width = img.width; cv.height = img.height; cv.getContext('2d').drawImage(img, 0, 0);
-    const blob = await new Promise(r => cv.toBlob(r, 'image/png')); return new Uint8Array(await blob.arrayBuffer()); } catch { return null; }
+    const blob = transparent ? await new Promise(r => cv.toBlob(r, 'image/png'))
+      : await new Promise(r => cv.toBlob(r, 'image/jpeg', 0.92));
+    return { bytes: new Uint8Array(await blob.arrayBuffer()), ext: transparent ? 'png' : 'jpg' }; } catch { return null; }
 }
 
 /**
@@ -116,9 +118,27 @@ export async function exportFBX(model, clips = [], opts = {}) {
     for (let i = 0; i < nv; i++) { v.fromBufferAttribute(pa, i); v.applyMatrix4(toRoot).multiplyScalar(toM); pos.set([v.x, v.y, v.z], i * 3);
       if (g.attributes.normal) { nrm.fromBufferAttribute(g.attributes.normal, i).applyMatrix3(nmat).normalize(); nr.set([nrm.x, nrm.y, nrm.z], i * 3); } }
     const idx = g.index ? Array.from(g.index.array) : Array.from({ length: nv }, (_, i) => i);
-    const ntri = Math.floor(idx.length / 3); const poly = new Int32Array(ntri * 3);
-    for (let f = 0; f < ntri * 3; f += 3) { poly[f] = idx[f]; poly[f + 1] = idx[f + 1]; poly[f + 2] = ~idx[f + 2]; }
-    const nrmPV = new Float64Array(ntri * 9); for (let k = 0; k < ntri * 3; k++) { const vi = idx[k]; nrmPV[k * 3] = nr[vi * 3]; nrmPV[k * 3 + 1] = nr[vi * 3 + 1]; nrmPV[k * 3 + 2] = nr[vi * 3 + 2]; }
+    const ntri = Math.floor(idx.length / 3);
+    // Quad thật: geometry.userData.quadPairs ([a,u,b,v] từ Auto Gen AI retopology)
+    // -> PolygonVertexIndex ghi polygon 4 đỉnh; tam giác còn lại ghi 3 đỉnh.
+    const polygons = []; const usedTri = new Uint8Array(ntri);
+    // khớp tam giác theo vị trí (đỉnh seam UV trùng vị trí khác index vẫn ghép được)
+    const posKey = vi => `${Math.round(pos[vi * 3] * 1e5)},${Math.round(pos[vi * 3 + 1] * 1e5)},${Math.round(pos[vi * 3 + 2] * 1e5)}`;
+    const triKey = (a, b, c) => [posKey(a), posKey(b), posKey(c)].sort().join('|');
+    const triByKey = new Map();
+    for (let t = 0; t < ntri; t++) { const k = triKey(idx[t * 3], idx[t * 3 + 1], idx[t * 3 + 2]); if (!triByKey.has(k)) triByKey.set(k, t); }
+    for (const q of (g.userData?.quadPairs || [])) {
+      if (!Array.isArray(q) || q.length !== 4) continue;
+      const t1 = triByKey.get(triKey(q[0], q[1], q[3])), t2 = triByKey.get(triKey(q[1], q[2], q[3])); // quad [a,u,b,v], đường chéo chung u-v
+      if (t1 === undefined || t2 === undefined || usedTri[t1] || usedTri[t2]) continue;
+      usedTri[t1] = usedTri[t2] = 1;
+      polygons.push({ verts: [...q], tri: t1 });
+    }
+    for (let t = 0; t < ntri; t++) if (!usedTri[t]) polygons.push({ verts: [idx[t * 3], idx[t * 3 + 1], idx[t * 3 + 2]], tri: t });
+    const pv = polygons.flatMap(p => p.verts);
+    const poly = new Int32Array(pv.length);
+    { let o = 0; for (const p of polygons) { p.verts.forEach((vi, i) => { poly[o++] = i === p.verts.length - 1 ? ~vi : vi; }); } }
+    const nrmPV = new Float64Array(pv.length * 3); for (let k = 0; k < pv.length; k++) { const vi = pv[k]; nrmPV[k * 3] = nr[vi * 3]; nrmPV[k * 3 + 1] = nr[vi * 3 + 1]; nrmPV[k * 3 + 2] = nr[vi * 3 + 2]; }
     const gid = id(), mmid = id(), nm = (m.name || 'Mesh').replace(/[^\w\-]/g, '_') + (mi ? '_' + mi : ''); mi++; nGeo++;
     const kids = [P70(), N('GeometryVersion', [I(124)]), N('Vertices', [dA(pos)]), N('PolygonVertexIndex', [iA(poly)]),
       N('LayerElementNormal', [I(0)], [N('Version', [I(101)]), N('Name', [S('')]), N('MappingInformationType', [S('ByPolygonVertex')]), N('ReferenceInformationType', [S('Direct')]), N('Normals', [dA(nrmPV)])])];
@@ -127,11 +147,11 @@ export async function exportFBX(model, clips = [], opts = {}) {
     const map0 = mats.find(x => x?.map)?.map; const flipV = map0 ? map0.flipY === false : ['glb', 'gltf', 'gen'].includes(model.format);
     const uvA = g.attributes.uv;
     if (uvA) { const uv = new Float64Array(nv * 2); for (let i = 0; i < nv; i++) { uv[i * 2] = uvA.getX(i); uv[i * 2 + 1] = flipV ? 1 - uvA.getY(i) : uvA.getY(i); }
-      kids.push(N('LayerElementUV', [I(0)], [N('Version', [I(101)]), N('Name', [S('UVMap')]), N('MappingInformationType', [S('ByPolygonVertex')]), N('ReferenceInformationType', [S('IndexToDirect')]), N('UV', [dA(uv)]), N('UVIndex', [iA(idx.slice(0, ntri * 3))])]));
+      kids.push(N('LayerElementUV', [I(0)], [N('Version', [I(101)]), N('Name', [S('UVMap')]), N('MappingInformationType', [S('ByPolygonVertex')]), N('ReferenceInformationType', [S('IndexToDirect')]), N('UV', [dA(uv)]), N('UVIndex', [iA(pv)])]));
       layer.push(N('LayerElement', [], [N('Type', [S('LayerElementUV')]), N('TypedIndex', [I(0)])])); }
     // material per polygon (geometry groups) or all same
     let matIdx = [0], mapping = 'AllSame';
-    if (mats.length > 1 && g.groups.length) { matIdx = new Int32Array(ntri); for (const gr of g.groups) for (let t = Math.floor(gr.start / 3); t < Math.min(ntri, Math.floor((gr.start + gr.count) / 3)); t++) matIdx[t] = gr.materialIndex || 0; mapping = 'ByPolygon'; }
+    if (mats.length > 1 && g.groups.length) { const triMat = new Int32Array(ntri); for (const gr of g.groups) for (let t = Math.floor(gr.start / 3); t < Math.min(ntri, Math.floor((gr.start + gr.count) / 3)); t++) triMat[t] = gr.materialIndex || 0; matIdx = Int32Array.from(polygons.map(p => triMat[p.tri])); mapping = 'ByPolygon'; }
     kids.push(N('LayerElementMaterial', [I(0)], [N('Version', [I(101)]), N('Name', [S('')]), N('MappingInformationType', [S(mapping)]), N('ReferenceInformationType', [S('IndexToDirect')]), N('Materials', [iA(matIdx)])]));
     layer.push(N('LayerElement', [], [N('Type', [S('LayerElementMaterial')]), N('TypedIndex', [I(0)])]));
     kids.push(N('Layer', [I(0)], layer));
@@ -144,8 +164,8 @@ export async function exportFBX(model, clips = [], opts = {}) {
       objs.push(N('Material', [L(matId), S((mt.name || nm + '_mat' + k).replace(/[^\w\-]/g, '_') + '\x00\x01Material'), S('')], [N('Version', [I(102)]), N('ShadingModel', [S('Phong')]), N('MultiLayer', [I(0)]),
         P70(P('DiffuseColor', 'Color', '', 'A', D(c.r), D(c.g), D(c.b)), P('DiffuseFactor', 'Number', '', 'A', D(1)), P('SpecularFactor', 'Number', '', 'A', D(0.1)), P('Opacity', 'Number', '', 'A', D(mt.opacity ?? 1)))]));
       cons.push(['OO', matId, mmid]);
-      const bytes = mt.map && uvA ? await imageBytes(mt.map) : null;
-      if (bytes) { const tid = id(), vid = id(), fn = `${nm}_${k}_basecolor.png`; nTex++;
+      const img = mt.map && uvA ? await imageBytes(mt.map, mt.transparent) : null;
+      if (img) { const bytes = img.bytes; const tid = id(), vid = id(), fn = `${nm}_${k}_basecolor.${img.ext}`; nTex++;
         objs.push(N('Video', [L(vid), S(fn + '\x00\x01Video'), S('Clip')], [N('Type', [S('Clip')]), P70(P('Path', 'KString', 'Url', '', S(fn))), N('UseMipMap', [I(0)]), N('Filename', [S(fn)]), N('RelativeFilename', [S(fn)]), N('Content', [Rb(bytes)])]));
         objs.push(N('Texture', [L(tid), S('base_color\x00\x01Texture'), S('')], [N('Type', [S('TextureVideoClip')]), N('Version', [I(202)]), N('TextureName', [S('base_color\x00\x01Texture')]),
           N('Media', [S(fn + '\x00\x01Video')]), N('FileName', [S(fn)]), N('RelativeFilename', [S(fn)]), P70(P('UseMaterial', 'bool', '', '', I(1)))]));
